@@ -1,0 +1,46 @@
+// ARI Unity Lab - VisitorController: 방향키로 조종하는 관람객 (시나리오 7)
+//   ↑/↓ 전진·후진, ←/→ 회전. 켜지면 같은 오브젝트의 RandomWalker 는 멈춘다.
+//   로봇에게는 다른 관람객과 똑같은 "Visitor 레이어 장애물" 이라, 가까이 다가가면 로봇의 APF 회피 → 긴급 정지 반응을 볼 수 있다.
+using UnityEngine;
+
+namespace ARILab
+{
+    public class VisitorController : MonoBehaviour
+    {
+        public float walkSpeed = 1.2f;
+        public float runSpeed = 2.5f;
+        public float turnSpeed = 150f;
+        public bool Controlled { get; private set; }
+
+        RandomWalker walker;
+
+        void Awake() { walker = GetComponent<RandomWalker>(); }
+
+        public void SetControlled(bool on)
+        {
+            Controlled = on;
+            if (walker != null) walker.paused = on;
+        }
+
+        void Update()
+        {
+            if (!Controlled) return;
+            float v = 0f, w = 0f;
+            if (InputCompat.Held(KeyCode.UpArrow)) v += 1f;
+            if (InputCompat.Held(KeyCode.DownArrow)) v -= 1f;
+            if (InputCompat.Held(KeyCode.LeftArrow)) w += 1f;
+            if (InputCompat.Held(KeyCode.RightArrow)) w -= 1f;
+            float speed = InputCompat.Held(KeyCode.LeftShift) ? runSpeed : walkSpeed;
+            transform.Rotate(0f, -w * turnSpeed * Time.deltaTime, 0f, Space.World);
+            if (v != 0f)
+            {
+                Vector3 step = transform.forward * (v * speed * Time.deltaTime);
+                // 벽은 통과하지 않음 (Obstacle 레이어만, 로봇은 통과 가능해서 "밀고 들어가기" 테스트 가능)
+                int obs = LayerMask.NameToLayer("Obstacle");
+                int mask = obs >= 0 ? 1 << obs : ~0;
+                if (!Physics.SphereCast(transform.position + Vector3.up * 0.1f, 0.25f, step.normalized, out RaycastHit _, step.magnitude + 0.3f, mask, QueryTriggerInteraction.Ignore))
+                    transform.position += step;
+            }
+        }
+    }
+}

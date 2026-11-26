@@ -1,0 +1,135 @@
+// ARI Unity Lab - 웨이포인트 주행 (과제 3: 오픈소스 이용 + 파라미터 튜닝)
+//
+// 원본(오픈소스): AtsushiSakai/PythonRobotics  PathTracking/move_to_pose/move_to_pose.py (MIT License)
+//   https://github.com/AtsushiSakai/PythonRobotics
+//   P. Corke, "Robotics, Vision & Control" 의 move-to-pose 제어 법칙:
+//     rho   = 목표까지 거리,  alpha = 목표 방향 - 현재 heading,  beta = 목표 자세 - heading - alpha
+//     v = Kp_rho * rho,   w = Kp_alpha * alpha - Kp_beta * beta
+//   안정 조건: Kp_rho > 0, Kp_beta > 0 (식에 - 부호 포함), Kp_alpha - Kp_rho > 0
+//
+// pathRoot 의 자식 오브젝트들을 순서대로 방문한다 (씬에서 자식을 끌어서 경로를 바꿀 수 있음).
+using UnityEngine;
+
+namespace ARILab
+{
+    [RequireComponent(typeof(DiffDriveController))]
+    public class MoveToPoseFollower : MonoBehaviour
+    {
+        [Header("경로")]
+        public Transform pathRoot;
+        public bool loop = true;
+        [Tooltip("이 거리 안에 들어오면 다음 웨이포인트로")]
+        public float waypointTolerance = 0.3f;
+        [Tooltip("true: 웨이포인트 오브젝트의 회전(파란 화살표)을 목표 자세로 사용 / false: 다음 점 방향")]
+        public bool useWaypointHeading = false;
+
+        [Header("게인 (PythonRobotics 기본값 9, 15, 3 은 단위가 커서 ARI 용으로 축소)")]
+        public float Kp_rho = 0.8f;
+        public float Kp_alpha = 2.5f;
+        public float Kp_beta = 0.5f;
+
+        [Header("속도 제한")]
+        public float maxLinearSpeed = 1.0f;
+        public float maxAngularSpeed = 1.5f;
+        [Tooltip("원본처럼 목표가 뒤에 있으면 후진 허용")]
+        public bool allowReverse = false;
+
+        public int CurrentIndex { get; private set; }
+        public bool Finished { get; private set; }
+        public float Rho { get; private set; }
+
+        DiffDriveController drive;
+
+        void Awake() { drive = GetComponent<DiffDriveController>(); }
+
+        void OnEnable() { ResetPath(); }
+
+        public void ResetPath()
+        {
+            CurrentIndex = 0;
+            Finished = false;
+        }
+
+        static float Heading(Vector3 fwd) { return Mathf.Atan2(fwd.z, fwd.x); } // 위에서 본 수학 좌표계 (x, z) 반시계 +
+
+        void FixedUpdate()
+        {
+            if (pathRoot == null || pathRoot.childCount == 0 || Finished)
+            {
+                drive.SetCommand(0f, 0f);
+                return;
+            }
+            int n = pathRoot.childCount;
+            if (CurrentIndex >= n) CurrentIndex = 0;
+            Transform wp = pathRoot.GetChild(CurrentIndex);
+
+            Vector3 p = transform.position;
+            Vector3 g = wp.position;
+            float xd = g.x - p.x, yd = g.z - p.z;
+            float theta = Heading(transform.forward);
+
+            float thetaGoal;
+            if (useWaypointHeading) thetaGoal = Heading(wp.forward);
+            else
+            {
+                Vector3 next = pathRoot.GetChild((CurrentIndex + 1) % n).position - g;
+                thetaGoal = next.sqrMagnitude > 0.01f && (loop || CurrentIndex < n - 1) ? Mathf.Atan2(next.z, next.x) : Mathf.Atan2(yd, xd);
+            }
+
+            // ---- PythonRobotics calc_control_command 이식 ----
+            float rho = Mathf.Sqrt(xd * xd + yd * yd);
+            float v = Kp_rho * rho;
+            float alpha = NavMath.WrapPi(Mathf.Atan2(yd, xd) - theta);
+            float beta = NavMath.WrapPi(thetaGoal - theta - alpha);
+            float w;
+            if (alpha > Mathf.PI / 2f || alpha < -Mathf.PI / 2f)
+            {
+                if (allowReverse)
+                {
+                    alpha = NavMath.WrapPi(Mathf.Atan2(-yd, -xd) - theta);
+                    beta = NavMath.WrapPi(thetaGoal - theta - alpha);
+                    w = Kp_alpha * alpha - Kp_beta * beta;
+                    v = -v;
+                }
+                else
+                {
+                    w = Kp_alpha * alpha;   // 먼저 제자리에서 목표 쪽으로 회전
+                    v = 0f;
+                }
+            }
+            else
+            {
+                w = Kp_alpha * alpha - Kp_beta * beta;
+            }
+            // --------------------------------------------------
+            Rho = rho;
+            v = Mathf.Clamp(v, -maxLinearSpeed, maxLinearSpeed);
+            w = Mathf.Clamp(w, -maxAngularSpeed, maxAngularSpeed);
+            drive.SetCommand(v, w);
+
+            if (rho < waypointTolerance)
+            {
+                CurrentIndex++;
+                if (CurrentIndex >= n)
+                {
+                    if (loop) CurrentIndex = 0;
+                    else { Finished = true; CurrentIndex = n - 1; Debug.Log("[MoveToPose] 경로 완료"); }
+                }
+            }
+        }
+
+        void OnDrawGizmos()
+        {
+            if (pathRoot == null || pathRoot.childCount == 0) return;
+            Gizmos.color = new Color(1f, 0.6f, 0f);
+            int n = pathRoot.childCount;
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 a = pathRoot.GetChild(i).position + Vector3.up * 0.05f;
+                Gizmos.DrawWireSphere(a, 0.15f);
+                if (i < n - 1 || loop)
+                    Gizmos.DrawLine(a, pathRoot.GetChild((i + 1) % n).position + Vector3.up * 0.05f);
+            }
+        }
+    }
+}

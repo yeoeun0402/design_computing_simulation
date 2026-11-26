@@ -1,0 +1,42 @@
+// ARI Unity Lab - ScreenDisplay: 아리 가슴의 10.1" 터치스크린을 흉내낸다.
+//   마이크·스피커를 쓰지 않는 구성이라 인사·안내·작품 해설·수어 영상·설문이 모두 이 화면으로 나간다.
+//   시뮬레이션에서는 화면 내용을 문자열로 들고 있고, SimHUD 가 오른쪽 위에 "터치스크린" 패널로 그린다.
+//   버튼(출발 / 질문 / 설문)은 키보드로 대신 누른다: Enter = 화면의 주 버튼.
+using UnityEngine;
+
+namespace ARILab
+{
+    public class ScreenDisplay : MonoBehaviour
+    {
+        /// <summary>화면 제목 줄</summary>
+        public string Title { get; private set; } = "";
+        /// <summary>화면 본문</summary>
+        public string Body { get; private set; } = "";
+        /// <summary>화면 아래 버튼 이름 (비면 버튼 없음)</summary>
+        public string Button { get; private set; } = "";
+        /// <summary>수어 영상 재생 중 표시</summary>
+        public bool SignLanguage { get; private set; }
+
+        /// <summary>마지막으로 버튼이 눌린 시각 (Enter 키)</summary>
+        public float LastButtonTime { get; private set; } = -100f;
+        public bool ButtonPressedThisFrame { get; private set; }
+
+        public void Show(string title, string body, string button = "", bool signLanguage = false)
+        {
+            Title = title; Body = body; Button = button; SignLanguage = signLanguage;
+        }
+
+        public void Clear() { Show("", ""); }
+
+        void Update()
+        {
+            ButtonPressedThisFrame = false;
+            if (!string.IsNullOrEmpty(Button) && (InputCompat.Down(KeyCode.Return) || InputCompat.Down(KeyCode.KeypadEnter)))
+            {
+                ButtonPressedThisFrame = true;
+                LastButtonTime = Time.time;
+                Debug.Log("[Screen] 버튼 '" + Button + "' 눌림");
+            }
+        }
+    }
+}

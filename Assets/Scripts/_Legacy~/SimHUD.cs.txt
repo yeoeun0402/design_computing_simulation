@@ -1,0 +1,123 @@
+// ARI Unity Lab - SimHUD: 화면 상태 표시 (활성 로봇 기준)
+//   왼쪽 위  : 시나리오·시간표, 로봇별 단계·배터리, 활성 로봇의 속도·내비(APF)·긴급·도슨트·센서 요약
+//   오른쪽 위: 활성 로봇의 터치스크린(ScreenDisplay) + LED 색
+//   오른쪽 아래: 정면 카메라 영상 + 깊이 영상
+using UnityEngine;
+
+namespace ARILab
+{
+    public class SimHUD : MonoBehaviour
+    {
+        public ScenarioSelector scenario;
+        public bool show = true;
+        public bool showCameraViews = true;
+
+        GUIStyle box, small, screenTitle, screenBody;
+
+        void OnGUI()
+        {
+            if (!show) return;
+            if (box == null)
+            {
+                box = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.UpperLeft, fontSize = 14, wordWrap = true };
+                box.normal.textColor = Color.white;
+                small = new GUIStyle(GUI.skin.label) { fontSize = 12 };
+                small.normal.textColor = Color.white;
+                screenTitle = new GUIStyle(GUI.skin.label) { fontSize = 18, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+                screenTitle.normal.textColor = Color.white;
+                screenBody = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true, alignment = TextAnchor.UpperLeft };
+                screenBody.normal.textColor = Color.white;
+            }
+            var sb = new System.Text.StringBuilder();
+            RobotController a = scenario != null ? scenario.Active : null;
+
+            if (scenario != null)
+            {
+                sb.AppendLine("Scenario: " + scenario.Current + (scenario.TimetableOn ? "   next departure in " + scenario.NextDepartureIn.ToString("F0") + " s" : "") + (scenario.VisitorControl ? "   [VISITOR CONTROL: arrows]" : ""));
+                foreach (var r in scenario.robots)
+                    if (r != null) sb.AppendLine((r == a ? "> " : "  ") + r.robotName + ": " + r.CurrentStage + " (" + r.StageTime.ToString("F0") + " s)  battery " + r.battery.ToString("F0") + " %" + (string.IsNullOrEmpty(r.LastEvent) ? "" : "   " + r.LastEvent));
+            }
+            if (a != null)
+            {
+                sb.AppendLine("");
+                if (a.drive != null) sb.AppendLine("v = " + a.drive.CurrentLinear.ToString("F2") + " m/s   w = " + a.drive.CurrentAngular.ToString("F2") + " rad/s   odo " + a.drive.Odometer.ToString("F1") + " m" + (a.drive.ManualOverride ? "   ** MANUAL **" : ""));
+                if (a.nav != null && a.nav.enabled)
+                {
+                    sb.AppendLine("Nav (A* route + APF): " + a.nav.State + (a.nav.State == RouteNavigator.NavState.Emergency ? " / " + a.nav.Emergency : "") +
+                                  "   goal " + a.nav.DistanceToGoal.ToString("F2") + " m   path " + a.nav.PathIndex + "/" + a.nav.Path.Count +
+                                  "   front " + (float.IsInfinity(a.nav.FrontClearance) ? "-" : a.nav.FrontClearance.ToString("F2") + " m") + "   repulse " + a.nav.RepulseMagnitude.ToString("F2"));
+                }
+                if (a.monitor != null) sb.AppendLine("Collisions: " + a.monitor.CollisionCount + (a.monitor.Touching > 0 ? "  (TOUCHING " + a.monitor.LastHit + ")" : ""));
+                var d = a.docent;
+                if (d != null && d.enabled)
+                {
+                    string phase;
+                    switch (d.CurrentPhase)
+                    {
+                        case DocentTour.Phase.Explaining: phase = "explaining " + d.DwellRemaining.ToString("F0") + " s"; break;
+                        case DocentTour.Phase.Turning: phase = "turning to audience"; break;
+                        case DocentTour.Phase.Searching: phase = "looking for visitors (" + d.SearchRemaining.ToString("F0") + " s left, " + d.VisitorsSeen + " visible)"; break;
+                        default: phase = d.WaitingForGroup ? "waiting for group (" + d.GroupDistance.ToString("F1") + " m)" : "moving"; break;
+                    }
+                    sb.AppendLine("Docent: stop " + (d.CurrentStop + 1) + "/" + d.StopCount + "  " + phase);
+                    var ex = d.CurrentExhibit;
+                    if (ex != null) sb.AppendLine("Exhibit: " + ex.title + "  [" + ex.ViewingLabel + ", boundary " + ex.BoundaryRadius.ToString("F1") + " m]");
+                }
+                sb.AppendLine("");
+                if (a.fusion != null && a.fusion.Ready)
+                {
+                    float m = a.fusion.MinRange;
+                    sb.AppendLine("Scan (front cam + LiDAR): hits " + a.fusion.HitCount + "/" + a.fusion.Ranges.Length + "  nearest " + (float.IsInfinity(m) ? "-" : m.ToString("F2") + " m"));
+                }
+                if (a.frontDepth != null && a.frontDepth.Ready) sb.AppendLine("  Front camera depth: obstacle cols " + a.frontDepth.ObstacleColumns + "/" + a.frontDepth.columns);
+                if (a.lidar != null && a.lidar.Ready) sb.AppendLine("  LiDAR: hits " + a.lidar.HitCount + "/" + a.lidar.Ranges.Length);
+                VisitorDetector.Seen s;
+                if (a.frontDetector != null) sb.AppendLine("  Front camera: visitors " + a.frontDetector.VisibleCount + (a.frontDetector.Nearest(out s) ? "  nearest " + s.distance.ToString("F1") + " m" : ""));
+                if (a.rearDetector != null) sb.AppendLine("  Rear camera: visitors " + a.rearDetector.VisibleCount + (a.rearDetector.Nearest(out s) ? "  nearest " + s.distance.ToString("F1") + " m" : ""));
+                if (a.led != null) sb.AppendLine("  LED: " + a.led.Current + (a.gesture != null && a.gesture.Current != ARIArmGesture.Mode.Rest ? "   Arm: " + a.gesture.Current : ""));
+            }
+            if (RandomWalker.All.Count > 0) sb.AppendLine("Visitors: " + RandomWalker.All.Count);
+            sb.AppendLine("");
+            sb.AppendLine("[0] stop [1] full cycle [2] timetable [3] exhibit 3 crowded [4] low battery [5] no visitors [6] emergency [7] visitor control");
+            sb.AppendLine("WASD robot | arrows visitor(7) | Space stop | R reset | C camera | P pause visitors | Enter = screen button");
+
+            string text = sb.ToString();
+            float h = box.CalcHeight(new GUIContent(text), 660f) + 8f;
+            GUI.Box(new Rect(10, 10, 660, h), text, box);
+
+            if (a == null) return;
+            if (a.screen != null)
+            {
+                int w = 300, hh = 170, margin = 10;
+                var r = new Rect(Screen.width - w - margin, margin, w, hh);
+                Color bg = GUI.backgroundColor;
+                GUI.backgroundColor = new Color(0.1f, 0.1f, 0.15f, 0.95f);
+                GUI.Box(r, "");
+                GUI.backgroundColor = bg;
+                GUI.Label(new Rect(r.x, r.y + 6, w, 26), a.screen.Title, screenTitle);
+                GUI.Label(new Rect(r.x + 10, r.y + 36, w - 20, 96), a.screen.Body, screenBody);
+                if (a.screen.SignLanguage) GUI.Label(new Rect(r.x + 10, r.y + hh - 44, 140, 20), "[수어 영상 재생 중]", small);
+                if (!string.IsNullOrEmpty(a.screen.Button)) GUI.Box(new Rect(r.x + w - 130, r.y + hh - 34, 120, 26), a.screen.Button + " (Enter)");
+                GUI.Label(new Rect(r.x, r.y - 2, w, 20), a.robotName + " touchscreen", small);
+                if (a.led != null) { Color old = GUI.color; GUI.color = a.led.CurrentColor; GUI.Box(new Rect(r.x - 30, r.y, 22, 22), ""); GUI.color = old; }
+            }
+            if (!showCameraViews) return;
+            int mg = 10;
+            if (a.cameraView != null && a.cameraView.Texture != null)
+            {
+                int w = 320, hh = 240;
+                var r = new Rect(Screen.width - w - mg, Screen.height - hh - mg, w, hh);
+                GUI.DrawTexture(r, a.cameraView.Texture, ScaleMode.StretchToFill, false);
+                GUI.Label(new Rect(r.x + 4, r.y + 2, w, 20), "Front camera (head RGB)", small);
+            }
+            if (a.frontDepth != null && a.frontDepth.DepthTexture != null)
+            {
+                int w = 320, hh = 80;
+                int y = Screen.height - 240 - mg - hh - 6;
+                var r = new Rect(Screen.width - w - mg, y, w, hh);
+                GUI.DrawTexture(r, a.frontDepth.DepthTexture, ScaleMode.StretchToFill, false);
+                GUI.Label(new Rect(r.x + 4, r.y + 2, w, 20), "Front camera depth (bright = near)", small);
+            }
+        }
+    }
+}

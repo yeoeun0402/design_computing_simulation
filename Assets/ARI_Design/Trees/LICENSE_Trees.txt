@@ -1,0 +1,7 @@
+ARI 전시장 가로수 에셋 출처 (2026-11-16)
+
+- 나무 형태(ARI_StreetTree_*_Bark.obj / _Leaves.obj): ez-tree 1.1.0 (npm @dgreenheck/ez-tree) 으로 생성.
+  프리셋 Ash Medium · Oak Medium · Aspen Large, 잎 = aspen(가을 노랑), 높이 8.0 / 8.6 / 9.6 m 로 맞춤.
+  MIT License, Copyright (c) Daniel Greenheck — https://github.com/dgreenheck/ez-tree
+- 잎 텍스처 ARI_TreeLeaves.png: ez-tree 패키지의 aspen_color.png (MIT, 위와 같음)
+- 나무껍질 ARI_TreeBark_Color.jpg / ARI_TreeBark_N.jpg: Poly Haven "bark_brown_02" 1k (CC0) — ez-tree 패키지 포함본

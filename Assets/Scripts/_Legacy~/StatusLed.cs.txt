@@ -1,0 +1,74 @@
+// ARI Unity Lab - StatusLed: 아리의 LED (귀·등 LED 링)를 상태 표시등으로 흉내낸다.
+//   머리 위에 작은 발광 구를 하나 만들고 상태에 따라 색을 바꾼다. 관람객·운영자가 멀리서도 상태를 알 수 있게 하는 출력 장치.
+//   DocentTour / ScenarioSelector 가 Set(State) 로 바꾼다. HUD 에도 같은 색과 이름이 표시된다.
+using UnityEngine;
+
+namespace ARILab
+{
+    public class StatusLed : MonoBehaviour
+    {
+        public enum State { Off, Charging, Idle, Moving, Explaining, Waiting, Warning, Emergency }
+
+        [Tooltip("LED 구를 붙일 링크 이름 (없으면 로봇 루트 위 1.7 m)")]
+        public string mountLink = "head_2_link";
+        public Vector3 mountOffset = new Vector3(0f, 0.18f, 0f);
+        public float size = 0.12f;
+
+        public State Current { get; private set; }
+        public Color CurrentColor { get; private set; }
+
+        Renderer led;
+        Material mat;
+
+        public static Color ColorOf(State s)
+        {
+            switch (s)
+            {
+                case State.Charging: return new Color(0.2f, 0.5f, 1f);
+                case State.Idle: return new Color(0.8f, 0.8f, 0.8f);
+                case State.Moving: return new Color(0.2f, 0.9f, 0.3f);
+                case State.Explaining: return new Color(1f, 0.85f, 0.2f);
+                case State.Waiting: return new Color(0.6f, 0.4f, 1f);
+                case State.Warning: return new Color(1f, 0.5f, 0.1f);
+                case State.Emergency: return new Color(1f, 0.1f, 0.1f);
+                default: return Color.black;
+            }
+        }
+
+        void Awake()
+        {
+            Transform mount = NavMath.FindDeep(transform, mountLink);
+            var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            go.name = "StatusLed";
+            Destroy(go.GetComponent<Collider>());
+            go.transform.SetParent(mount != null ? mount : transform, false);
+            go.transform.localScale = Vector3.one * size;
+            if (mount != null) go.transform.position = mount.position + mountOffset;
+            else go.transform.localPosition = new Vector3(0f, 1.7f, -0.2f) + mountOffset;
+            led = go.GetComponent<Renderer>();
+            mat = new Material(led.sharedMaterial);
+            led.sharedMaterial = mat;
+            Set(State.Idle);
+        }
+
+        public void Set(State s)
+        {
+            Current = s;
+            CurrentColor = ColorOf(s);
+            if (mat == null) return;
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", CurrentColor);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", CurrentColor);
+            if (mat.HasProperty("_EmissionColor")) { mat.EnableKeyword("_EMISSION"); mat.SetColor("_EmissionColor", CurrentColor * 1.5f); }
+        }
+
+        void Update()
+        {
+            // 경고·긴급은 깜빡임
+            if (mat == null || (Current != State.Warning && Current != State.Emergency)) return;
+            float k = Mathf.PingPong(Time.time * 4f, 1f);
+            Color c = Color.Lerp(Color.black, CurrentColor, 0.3f + 0.7f * k);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", c);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", c);
+        }
+    }
+}

@@ -1,0 +1,113 @@
+// ARI Unity Lab - TourFollower: 도슨트를 따라다니는 관람객 (투어 그룹)
+//   leader(로봇) 뒤 followDistance 에 좌우 sideOffset 으로 자리를 잡고 따라간다.
+//   로봇이 작품 앞에서 돌아서서 설명하는 동안(DocentTour.Explaining/Turning/Searching)은 제자리에 서서 듣는다
+//   → 로봇이 돌아서면 자연히 로봇 정면(관객 자리)에 서 있게 된다.
+//   로봇에게는 다른 관람객과 같은 Visitor 레이어 장애물이라 후면 카메라·LiDAR 에 잡힌다.
+using UnityEngine;
+
+namespace ARILab
+{
+    public class TourFollower : MonoBehaviour
+    {
+        public Transform leader;
+        [Tooltip("로봇 뒤로 유지할 거리 m")]
+        public float followDistance = 2.2f;
+        [Tooltip("좌우 오프셋 m (+ 오른쪽)")]
+        public float sideOffset = 0.6f;
+        public float walkSpeed = 1.3f;
+        public float turnSpeed = 240f;
+        [Tooltip("목표 자리에서 이 거리 안이면 멈춤")]
+        public float stopRadius = 0.5f;
+        [Tooltip("로봇에게 이보다 가까이 가지 않음")]
+        public float minDistance = 1.2f;
+
+        [Tooltip("false 면 제자리에서 로봇을 바라보며 기다림 (투어 시작 전 집결 지점)")]
+        public bool following = false;
+
+        public float CurrentSpeed { get; private set; }
+
+        DocentTour docent;
+        float stuck;
+
+        void Start() { if (leader != null) docent = leader.GetComponent<DocentTour>(); }
+
+        void Update()
+        {
+            CurrentSpeed = 0f;
+            if (leader == null) return;
+            // 투어 시작 전(집결) 또는 설명 중에는 서서 로봇을 바라본다
+            if (!following || (docent != null && docent.enabled && docent.CurrentPhase != DocentTour.Phase.Moving))
+            {
+                Vector3 toRobot = NavMath.Flat(leader.position - transform.position);
+                if (toRobot.sqrMagnitude > 0.01f)
+                    transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(toRobot.normalized, Vector3.up), turnSpeed * Time.deltaTime);
+                return;
+            }
+            Vector3 f = NavMath.Flat(leader.forward).normalized;
+            Vector3 r = Vector3.Cross(Vector3.up, f);
+            Vector3 target = NavMath.Flat(leader.position) - f * followDistance + r * sideOffset;
+            Vector3 to = target - NavMath.Flat(transform.position);
+            float dist = to.magnitude;
+            float dRobot = NavMath.Flat(leader.position - transform.position).magnitude;
+            if (dist < stopRadius || dRobot < minDistance)
+            {
+                // 멈춰서 로봇 쪽을 본다
+                Vector3 toRobot = NavMath.Flat(leader.position - transform.position);
+                if (toRobot.sqrMagnitude > 0.01f)
+                    transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(toRobot.normalized, Vector3.up), turnSpeed * Time.deltaTime);
+                return;
+            }
+            Vector3 dir = to / dist;
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(dir, Vector3.up), turnSpeed * Time.deltaTime);
+            float speed = dist > 4f ? walkSpeed * 1.5f : walkSpeed;   // 많이 뒤처지면 빨리
+            Vector3 step = dir * Mathf.Min(speed * Time.deltaTime, dist);
+            int obs = LayerMask.NameToLayer("Obstacle");
+            int mask = obs >= 0 ? 1 << obs : ~0;
+            if (Physics.SphereCast(transform.position + Vector3.up * 0.3f, 0.25f, dir, out RaycastHit _, step.magnitude + 0.35f, mask, QueryTriggerInteraction.Ignore))
+            {
+                // 벽에 막히면 옆으로 비켜 감
+                stuck += Time.deltaTime;
+                Vector3 side = Vector3.Cross(Vector3.up, dir) * (stuck % 2f < 1f ? 1f : -1f);
+                if (!Physics.SphereCast(transform.position + Vector3.up * 0.3f, 0.25f, side, out RaycastHit _, 0.6f, mask, QueryTriggerInteraction.Ignore))
+                    transform.position += side * (walkSpeed * Time.deltaTime);
+                return;
+            }
+            stuck = 0f;
+            transform.position += step;
+            CurrentSpeed = speed;
+        }
+
+        /// <summary>런타임에 그룹 관람객 하나 생성 (원기둥 + 코 + Visitor 레이어 + RandomWalker(정지) + TourFollower)</summary>
+        public static TourFollower Spawn(string name, Vector3 pos, Color color, Transform leader, float side)
+        {
+            var human = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            human.name = name;
+            human.transform.position = new Vector3(pos.x, 0.85f, pos.z);
+            human.transform.localScale = new Vector3(0.5f, 0.85f, 0.5f);
+            Destroy(human.GetComponent<Collider>());
+            var mc = human.AddComponent<MeshCollider>();
+            mc.convex = true;
+            var rend = human.GetComponent<Renderer>();
+            var mat = new Material(rend.sharedMaterial);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
+            rend.sharedMaterial = mat;
+            var rb = human.AddComponent<Rigidbody>();
+            rb.isKinematic = true; rb.useGravity = false;
+            var nose = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            nose.name = "Nose";
+            Destroy(nose.GetComponent<Collider>());
+            nose.transform.SetParent(human.transform, false);
+            nose.transform.localPosition = new Vector3(0f, 0.75f, 0.55f);
+            nose.transform.localScale = new Vector3(0.3f, 0.08f, 0.3f);
+            nose.GetComponent<Renderer>().sharedMaterial = mat;
+            int vis = LayerMask.NameToLayer("Visitor");
+            if (vis >= 0) { human.layer = vis; nose.layer = vis; }
+            var walker = human.AddComponent<RandomWalker>();   // VisitorDetector 가 RandomWalker.All 을 보므로 등록용 (정지 상태)
+            walker.paused = true;
+            var tf = human.AddComponent<TourFollower>();
+            tf.leader = leader; tf.sideOffset = side;
+            return tf;
+        }
+    }
+}

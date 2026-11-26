@@ -1,0 +1,11 @@
+// ARI Unity Lab - TourStop: TourPath 의 정지점(Stop)에 붙어 어떤 작품(Exhibit)의 정지점인지 가리킨다.
+// DocentTour 가 이걸 보고 작품의 설명 시간·설명문을 쓰고, 도착 후 작품을 바라본다.
+using UnityEngine;
+
+namespace ARILab
+{
+    public class TourStop : MonoBehaviour
+    {
+        public Exhibit exhibit;
+    }
+}

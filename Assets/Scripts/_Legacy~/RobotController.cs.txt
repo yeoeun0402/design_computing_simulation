@@ -1,0 +1,302 @@
+// ARI Unity Lab - RobotController: 로봇 한 대의 한 회차 상태기계 + 배터리
+//   Docked(충전) → Departing(도크 → 집결 지점) → Gathering(관람객 모으기) → Touring(DocentTour)
+//   → Farewell(출구 앞 작별·설문) → Returning(도크로) → Docking(후진 결합) → Docked
+//   어느 단계에서든 EmergencyStop(true) 로 멈추고 (false) 로 재개. 배터리가 기준 아래면 투어를 중단하고 복귀.
+//   시나리오 선택(숫자키)·시간표·로봇 배차는 씬의 ScenarioSelector 가 맡는다.
+using UnityEngine;
+
+namespace ARILab
+{
+    [RequireComponent(typeof(DiffDriveController))]
+    [RequireComponent(typeof(RouteNavigator))]
+    [RequireComponent(typeof(DocentTour))]
+    public class RobotController : MonoBehaviour
+    {
+        public enum Stage { Idle, Docked, Departing, Gathering, Touring, Farewell, Returning, Docking, Emergency }
+
+        [Header("씬 참조 (메뉴 2 가 연결)")]
+        public Transform dock;
+        public Transform gatherPoint;
+        public Transform exitPoint;
+        public string robotName = "ARI_1";
+
+        [Header("배터리")]
+        [Range(0f, 100f)] public float battery = 100f;
+        [Tooltip("이동 중 소모 %/s")]
+        public float drainMoving = 0.05f;
+        [Tooltip("대기 중 소모 %/s")]
+        public float drainIdle = 0.005f;
+        [Tooltip("도킹 충전 %/s")]
+        public float chargeRate = 1f;
+        [Tooltip("이 값 미만이면 투어 중단·복귀")]
+        public float lowBatteryThreshold = 20f;
+        [Tooltip("이 값 이상이어야 출발 가능")]
+        public float departThreshold = 30f;
+
+        [Header("집결·작별")]
+        public float gatherTimeout = 120f;
+        public int minGroupSize = 2;
+        public float farewellTime = 30f;
+
+        [Header("도킹")]
+        [Tooltip("도크 앞 이 거리에서 멈춘 뒤 후진으로 결합")]
+        public float dockApproach = 1.5f;
+
+        public Stage CurrentStage { get; private set; }
+        public float StageTime { get; private set; }
+        public string LastEvent { get; private set; } = "";
+        public bool Busy { get { return CurrentStage != Stage.Docked && CurrentStage != Stage.Idle; } }
+
+        // 컴포넌트 (메뉴 2 가 연결; HUD 가 읽음)
+        [HideInInspector] public DiffDriveController drive;
+        [HideInInspector] public RouteNavigator nav;
+        [HideInInspector] public DocentTour docent;
+        [HideInInspector] public CollisionMonitor monitor;
+        [HideInInspector] public StatusLed led;
+        [HideInInspector] public ScreenDisplay screen;
+        [HideInInspector] public ARIArmGesture gesture;
+        [HideInInspector] public DepthCameraSensor frontDepth;
+        [HideInInspector] public RangeSensor2D lidar;
+        [HideInInspector] public ScanFusion fusion;
+        [HideInInspector] public VisitorDetector frontDetector;
+        [HideInInspector] public VisitorDetector rearDetector;
+        [HideInInspector] public RobotCameraView cameraView;
+
+        Stage resumeStage;
+        Vector3 dockApproachPoint;
+
+        void Awake()
+        {
+            if (drive == null) drive = GetComponent<DiffDriveController>();
+            if (nav == null) nav = GetComponent<RouteNavigator>();
+            if (docent == null) docent = GetComponent<DocentTour>();
+            if (monitor == null) monitor = GetComponent<CollisionMonitor>();
+            if (led == null) led = GetComponent<StatusLed>();
+            if (screen == null) screen = GetComponent<ScreenDisplay>();
+            if (gesture == null) gesture = GetComponent<ARIArmGesture>();
+            docent.OnTourFinished += () => { if (CurrentStage == Stage.Touring) BeginFarewell(); };
+        }
+
+        void Start() { SetDocked(); }
+
+        // ------------------------------------------------------------ 외부 명령
+        public bool CanDepart { get { return CurrentStage == Stage.Docked && battery >= departThreshold; } }
+
+        /// <summary>한 회차 시작: 도크 → 집결 → 투어 → 작별 → 복귀 → 도킹</summary>
+        public bool StartTour()
+        {
+            if (CurrentStage != Stage.Docked && CurrentStage != Stage.Idle) { Log("이미 운행 중"); return false; }
+            if (battery < departThreshold) { Log("배터리 부족으로 출발 불가 (" + battery.ToString("F0") + " %)"); return false; }
+            BeginDeparture();
+            return true;
+        }
+
+        public void AbortToDock(string why)
+        {
+            if (CurrentStage == Stage.Returning || CurrentStage == Stage.Docking || CurrentStage == Stage.Docked) return;
+            BeginReturn(why);
+        }
+
+        public void StopAll()
+        {
+            docent.enabled = false; nav.enabled = false; drive.SetCommand(0f, 0f);
+            if (gesture != null) gesture.Rest();
+            CurrentStage = Stage.Idle; StageTime = 0f;
+            if (led != null) led.Set(StatusLed.State.Idle);
+            if (screen != null) screen.Show("대기", "");
+        }
+
+        public void EmergencyStop(bool on)
+        {
+            if (on && CurrentStage != Stage.Emergency)
+            {
+                resumeStage = CurrentStage;
+                CurrentStage = Stage.Emergency; StageTime = 0f;
+                docent.enabled = false; nav.enabled = false; drive.SetCommand(0f, 0f);
+                if (gesture != null) gesture.Rest();
+                if (led != null) led.Set(StatusLed.State.Emergency);
+                if (screen != null) screen.Show("정지", "안전을 위해 멈췄습니다. 잠시 물러나 주세요.");
+                Log("비상 정지");
+            }
+            else if (!on && CurrentStage == Stage.Emergency)
+            {
+                CurrentStage = resumeStage; StageTime = 0f;
+                if (resumeStage == Stage.Touring) docent.enabled = true;
+                else if (resumeStage == Stage.Departing || resumeStage == Stage.Returning || resumeStage == Stage.Docking) nav.enabled = true;
+                if (led != null) led.Set(StatusLed.State.Moving);
+                Log("비상 정지 해제, " + resumeStage + " 재개");
+            }
+        }
+
+        // ------------------------------------------------------------ 단계
+        void SetDocked()
+        {
+            CurrentStage = Stage.Docked; StageTime = 0f;
+            docent.enabled = false; nav.enabled = false; drive.SetCommand(0f, 0f);
+            if (dock != null) transform.SetPositionAndRotation(dock.position, dock.rotation);
+            if (led != null) led.Set(StatusLed.State.Charging);
+            if (screen != null) screen.Show("충전 중", robotName + "  배터리 " + battery.ToString("F0") + " %");
+        }
+
+        void BeginDeparture()
+        {
+            CurrentStage = Stage.Departing; StageTime = 0f;
+            docent.enabled = false;
+            Transform target = gatherPoint != null ? gatherPoint : (docent.tourRoot != null && docent.tourRoot.childCount > 0 ? docent.tourRoot.GetChild(0) : null);
+            if (target == null) { Log("집결 지점이 없음"); StopAll(); return; }
+            Go(target, 0.5f, 1.2f);
+            nav.faceWhenArrived = null;
+            if (led != null) led.Set(StatusLed.State.Moving);
+            if (screen != null) screen.Show("출발", "투어 시작 지점으로 이동합니다.");
+            Log("출발");
+        }
+
+        void BeginGathering()
+        {
+            CurrentStage = Stage.Gathering; StageTime = 0f;
+            nav.enabled = false; drive.SetCommand(0f, 0f);
+            if (gatherPoint != null) transform.rotation = Quaternion.Euler(0f, gatherPoint.eulerAngles.y, 0f);
+            if (gesture != null) gesture.Wave();
+            if (led != null) led.Set(StatusLed.State.Waiting);
+            if (screen != null) screen.Show("안녕하세요", "도슨트 투어를 시작합니다. 이쪽으로 모여 주세요. 제 뒤를 따라오시면 됩니다.", "출발", true);
+            Log("집결 지점 도착, 관람객 대기");
+        }
+
+        void BeginTour()
+        {
+            CurrentStage = Stage.Touring; StageTime = 0f;
+            nav.enabled = false;
+            if (gesture != null) gesture.Rest();
+            docent.loop = false;
+            docent.Restart();
+            docent.enabled = true;
+            Log("투어 시작");
+        }
+
+        void BeginFarewell()
+        {
+            CurrentStage = Stage.Farewell; StageTime = 0f;
+            docent.enabled = false;
+            if (exitPoint == null) { BeginReturn("투어 종료"); return; }
+            Go(exitPoint, 0.5f, 1.2f);
+            nav.faceWhenArrived = null;
+            if (led != null) led.Set(StatusLed.State.Moving);
+            if (screen != null) screen.Show("출구로 안내", "마지막으로 출구까지 안내해 드리겠습니다.");
+            Log("출구로 안내");
+        }
+        bool farewellArrived;
+
+        void BeginReturn(string why)
+        {
+            CurrentStage = Stage.Returning; StageTime = 0f;
+            docent.enabled = false;
+            if (gesture != null) gesture.Rest();
+            if (dock == null) { Log("도크 없음"); StopAll(); return; }
+            dockApproachPoint = dock.position + dock.forward * dockApproach;   // 도크 정면 앞 (도크의 forward = 로봇이 서는 방향의 반대쪽으로 빠져나가는 방향)
+            nav.SetGoal(dockApproachPoint);
+            nav.goalTolerance = 0.4f; nav.goalToleranceExit = 1.0f; nav.maxLinearSpeed = docent.cruiseSpeed;
+            nav.faceWhenArrived = null;
+            nav.enabled = true;
+            if (led != null) led.Set(StatusLed.State.Moving);
+            if (screen != null) screen.Show("복귀 중", why);
+            Log("도크로 복귀: " + why);
+        }
+
+        void BeginDocking()
+        {
+            CurrentStage = Stage.Docking; StageTime = 0f;
+            nav.enabled = false;
+            if (led != null) led.Set(StatusLed.State.Waiting);
+            if (screen != null) screen.Show("도킹 중", "후면 카메라로 도크를 확인하며 후진합니다.");
+            Log("도킹 시작");
+        }
+
+        void Go(Transform t, float tol, float tolExit)
+        {
+            nav.SetGoal(t);
+            nav.goalTolerance = tol; nav.goalToleranceExit = tolExit; nav.maxLinearSpeed = docent.cruiseSpeed;
+            nav.enabled = true;
+        }
+
+        void Update()
+        {
+            StageTime += Time.deltaTime;
+            TickBattery();
+            switch (CurrentStage)
+            {
+                case Stage.Docked:
+                    if (screen != null && Mathf.Repeat(StageTime, 1f) < Time.deltaTime) screen.Show("충전 중", robotName + "  배터리 " + battery.ToString("F0") + " %");
+                    break;
+                case Stage.Departing:
+                    if (nav.State == RouteNavigator.NavState.AtGoal) { if (gatherPoint != null) BeginGathering(); else BeginTour(); }
+                    else if (nav.State == RouteNavigator.NavState.Unreachable) BeginReturn("집결 지점 도달 불가");
+                    break;
+                case Stage.Gathering:
+                    {
+                        int seen = frontDetector != null ? frontDetector.VisibleCount : 0;
+                        bool button = screen != null && screen.ButtonPressedThisFrame;
+                        if (seen >= minGroupSize || button) { drive.SetCommand(0f, 0f); BeginTour(); break; }
+                        // 정면에 모자라면: 후면 카메라에 보이는 관람객 쪽으로 돌아선다 (뒤에 모여 있는 경우)
+                        VisitorDetector.Seen s;
+                        if (rearDetector != null && rearDetector.Nearest(out s) && s.target != null)
+                        {
+                            float e = NavMath.RelativeAngle(transform, s.target.position);
+                            drive.SetCommand(0f, Mathf.Clamp(2f * e, -1f, 1f));
+                        }
+                        else if (frontDetector != null && frontDetector.Nearest(out s) && s.target != null && Mathf.Abs(s.bearingRad) > 0.3f)
+                        {
+                            drive.SetCommand(0f, Mathf.Clamp(2f * s.bearingRad, -1f, 1f));   // 한 명은 보이는데 비스듬하면 그쪽으로
+                        }
+                        else drive.SetCommand(0f, 0f);
+                        if (StageTime > gatherTimeout) BeginReturn("관람객 없음 (" + gatherTimeout.ToString("F0") + " s)");
+                    }
+                    break;
+                case Stage.Touring:
+                    if (battery < lowBatteryThreshold) BeginReturn("배터리 부족 " + battery.ToString("F0") + " %");
+                    break;
+                case Stage.Farewell:
+                    if (!farewellArrived && nav.State == RouteNavigator.NavState.AtGoal)
+                    {
+                        farewellArrived = true; StageTime = 0f;
+                        nav.enabled = false; drive.SetCommand(0f, 0f);
+                        if (exitPoint != null) transform.rotation = Quaternion.Euler(0f, exitPoint.eulerAngles.y + 180f, 0f);   // 돌아서서 관객 쪽
+                        if (gesture != null) gesture.Wave();
+                        if (led != null) led.Set(StatusLed.State.Waiting);
+                        if (screen != null) screen.Show("감사합니다", "오늘 투어는 여기까지입니다. 만족도를 남겨 주세요. ★★★★★", "설문 완료", true);
+                    }
+                    else if (farewellArrived && (StageTime > farewellTime || (screen != null && screen.ButtonPressedThisFrame)))
+                    {
+                        farewellArrived = false;
+                        BeginReturn("투어 종료");
+                    }
+                    else if (!farewellArrived && nav.State == RouteNavigator.NavState.Unreachable) { farewellArrived = false; BeginReturn("출구 도달 불가"); }
+                    break;
+                case Stage.Returning:
+                    if (nav.State == RouteNavigator.NavState.AtGoal) BeginDocking();
+                    else if (nav.State == RouteNavigator.NavState.Unreachable) { Log("복귀 경로 막힘, 재시도"); nav.SetGoal(dockApproachPoint); nav.enabled = true; }
+                    break;
+                case Stage.Docking:
+                    {
+                        // 도크를 등지고(= dock.forward 를 바라보고) 후진으로 결합
+                        float e = NavMath.RelativeAngle(transform, transform.position + dock.forward);
+                        Vector3 toDock = NavMath.Flat(dock.position - transform.position);
+                        if (Mathf.Abs(e) > 0.08f) drive.SetCommand(0f, Mathf.Clamp(2f * e, -1f, 1f));
+                        else if (toDock.magnitude > 0.15f) drive.SetCommand(-0.2f, 0f);
+                        else { drive.SetCommand(0f, 0f); SetDocked(); Log("도킹 완료, 충전 시작"); }
+                        if (StageTime > 30f) { Log("도킹 실패, 재접근"); BeginReturn("도킹 재시도"); }
+                    }
+                    break;
+            }
+        }
+
+        void TickBattery()
+        {
+            float dt = Time.deltaTime;
+            if (CurrentStage == Stage.Docked) battery = Mathf.Min(100f, battery + chargeRate * dt);
+            else if (Mathf.Abs(drive.CurrentLinear) > 0.05f || Mathf.Abs(drive.CurrentAngular) > 0.05f) battery = Mathf.Max(0f, battery - drainMoving * dt);
+            else battery = Mathf.Max(0f, battery - drainIdle * dt);
+        }
+
+        void Log(string m) { LastEvent = m; Debug.Log("[" + robotName + "] " + m); }
+    }
+}

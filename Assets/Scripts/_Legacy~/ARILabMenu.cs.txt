@@ -1,0 +1,577 @@
+// ARI Unity Lab - 에디터 메뉴 (상단 메뉴바 "ARI Lab")
+// 환경 설정만 담당한다: 1 전시장 씬, 2 로봇 2대(+센서), 3 작품·투어 경로, 4 관람객, 5 외부 에셋 장애물화.
+// Play 중 상황 시나리오는 ScenarioSelector(숫자키)가 담당한다.
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+#pragma warning disable 0618
+namespace ARILab.EditorTools
+{
+    public static class ARILabMenu
+    {
+        const string ObstacleLayerName = "Obstacle";
+        const string VisitorLayerName = "Visitor";
+        static string SceneFolder { get { return ARIUrdfLoader.PackageRoot + "/Scenes"; } }
+        // 전시장 치수 (도면): 전체 66.5 x 34.1 m. 왼쪽 26.5 m 는 Storage / Robot Station / Information, 오른쪽 40 m 는 Main Display zone
+        const float W = 66.5f, D = 34.1f, SPLIT = 26.5f, Z_STATION_S = 13.1f, Z_STATION_N = 20.6f;
+
+        // ------------------------------------------------------------------ 공용
+        static int EnsureLayer(string name)
+        {
+            int existing = LayerMask.NameToLayer(name);
+            if (existing >= 0) return existing;
+            var assets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/TagManager.asset");
+            if (assets == null || assets.Length == 0) return 0;
+            var tm = new SerializedObject(assets[0]);
+            var layers = tm.FindProperty("layers");
+            for (int i = 8; i < 32; i++)
+            {
+                var sp = layers.GetArrayElementAtIndex(i);
+                if (string.IsNullOrEmpty(sp.stringValue))
+                {
+                    sp.stringValue = name;
+                    tm.ApplyModifiedProperties();
+                    Debug.Log("[ARI Lab] 레이어 '" + name + "' 생성 (index " + i + ")");
+                    return i;
+                }
+            }
+            Debug.LogError("[ARI Lab] 빈 레이어 슬롯이 없습니다. Project Settings > Tags and Layers 에서 Obstacle 레이어를 직접 만들어 주세요.");
+            return 0;
+        }
+
+        static void Paint(GameObject go, Color c)
+        {
+            var r = go.GetComponent<Renderer>();
+            if (r == null || r.sharedMaterial == null) return;
+            var m = new Material(r.sharedMaterial);
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
+            if (m.HasProperty("_Color")) m.SetColor("_Color", c);
+            r.sharedMaterial = m;
+        }
+
+        static void SetLayerRecursive(GameObject go, int layer)
+        {
+            go.layer = layer;
+            foreach (Transform t in go.transform) SetLayerRecursive(t.gameObject, layer);
+        }
+
+        static GameObject Box(string name, Transform parent, Vector3 center, Vector3 size, Color c, int layer)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.position = center;
+            go.transform.localScale = size;
+            go.layer = layer;
+            go.isStatic = true;
+            Paint(go, c);
+            return go;
+        }
+
+        static GameObject Cylinder(string name, Transform parent, Vector3 basePos, float diameter, float height, Color c, int layer)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.position = basePos + Vector3.up * (height * 0.5f);
+            go.transform.localScale = new Vector3(diameter, height * 0.5f, diameter); // 기본 원기둥 높이 = 2
+            // 기본 CapsuleCollider 는 끝이 둥글어서 MeshCollider 로 교체
+            Object.DestroyImmediate(go.GetComponent<Collider>());
+            go.AddComponent<MeshCollider>();
+            go.layer = layer;
+            go.isStatic = true;
+            Paint(go, c);
+            return go;
+        }
+
+        static T FindInScene<T>() where T : Component
+        {
+            foreach (var o in FindAllInScene<T>()) return o;
+            return null;
+        }
+
+        /// <summary>열린 씬 안의 컴포넌트 전부 (Unity 2022.3 ~ 6.6 공통: Find*ObjectsByType 계열은 6.5+ 에서 obsolete 에러)</summary>
+        static System.Collections.Generic.List<T> FindAllInScene<T>() where T : Component
+        {
+            var list = new System.Collections.Generic.List<T>();
+            foreach (var o in Resources.FindObjectsOfTypeAll<T>())
+            {
+                if (o == null || !o.gameObject.scene.IsValid()) continue;          // 프리팹·에셋 제외
+                if (EditorUtility.IsPersistent(o.transform.root.gameObject)) continue;
+                list.Add(o);
+            }
+            return list;
+        }
+
+        static void MarkDirty()
+        {
+            EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
+        }
+
+        // ------------------------------------------------------------------ 1. 전시장 씬
+        // ------------------------------------------------------------------ 전시장 씬
+        static GameObject WallSeg(string name, Transform parent, float x1, float z1, float x2, float z2, float th, float h, Color c, int layer)
+        {
+            Vector3 a = new Vector3(x1, 0f, z1), b = new Vector3(x2, 0f, z2);
+            Vector3 d = b - a;
+            var go = Box(name, parent, (a + b) * 0.5f + Vector3.up * (h * 0.5f), new Vector3(th, h, d.magnitude + th), c, layer);
+            go.transform.rotation = Quaternion.LookRotation(d.normalized, Vector3.up);
+            return go;
+        }
+
+        static void Patch(string name, Transform parent, float x0, float z0, float x1, float z1, Color c)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = name;
+            Object.DestroyImmediate(go.GetComponent<Collider>());
+            go.transform.SetParent(parent, false);
+            go.transform.position = new Vector3((x0 + x1) * 0.5f, 0.005f, (z0 + z1) * 0.5f);
+            go.transform.localScale = new Vector3(x1 - x0, 0.01f, z1 - z0);
+            go.isStatic = true;
+            Paint(go, c);
+        }
+
+        /// <summary>
+        /// 전시장 66.5 m x 34.1 m (도면 기준). x = 왼쪽부터, z = 아래(입구 쪽)부터.
+        /// 왼쪽 열(x 0~26.5): 위 Storage(z 20.6~34.1), 가운데 Robot Station(z 13.1~20.6), 아래 Information / Sub Display(z 0~13.1)
+        /// 오른쪽(x 26.5~66.5): Main Display zone. Information 과 Main 사이는 벽 없이 열려 있다.
+        /// 문: Storage↔Station 6 m 개구부(x 10~16), Storage→Main 3.5 m(z 20.6~24.1), Station→Information 2.5 m(x 1~3.5)
+        /// 출입구: 아래 벽 x 6~14 (Information), x 52~60 (Main). 각 8 x 5 m 전실.
+        /// </summary>
+        [MenuItem("ARI Lab/1. 전시장 씬 만들기 (66.5 x 34.1 m)", false, 1)]
+        public static void BuildExhibitionScene()
+        {
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            int obs = EnsureLayer(ObstacleLayerName);
+            EnsureLayer(VisitorLayerName);
+            EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            floor.name = "Floor";
+            floor.transform.position = new Vector3(W * 0.5f, 0f, D * 0.5f);
+            floor.transform.localScale = new Vector3(W / 10f, 1f, D / 10f);
+            floor.isStatic = true;
+            Paint(floor, new Color(0.86f, 0.86f, 0.84f));
+
+            // 구역 색판 (공간 설계 이미지와 같은 색)
+            var zones = new GameObject("Zones").transform;
+            Patch("Zone_Storage", zones, 0f, Z_STATION_N, SPLIT, D, new Color(0.53f, 0.77f, 0.69f));
+            Patch("Zone_RobotStation", zones, 0f, Z_STATION_S, SPLIT, Z_STATION_N, new Color(0.58f, 0.55f, 0.84f));
+            Patch("Zone_Information", zones, 0f, 0f, SPLIT, Z_STATION_S, new Color(0.84f, 0.69f, 0.53f));
+            Patch("Zone_MainDisplay", zones, SPLIT, 0f, W, D, new Color(0.84f, 0.55f, 0.55f));
+            Patch("Entrance_Left", zones, 6f, 0f, 14f, 5f, new Color(0.5f, 0.9f, 0.2f));
+            Patch("Entrance_Right", zones, 52f, 0f, 60f, 5f, new Color(0.5f, 0.9f, 0.2f));
+
+            // 외벽 (높이 4 m). 아래 벽에 출입구 2개
+            var shell = new GameObject("Building").transform;
+            Color wallC = new Color(0.93f, 0.92f, 0.9f);
+            WallSeg("Wall_S_1", shell, 0f, 0f, 6f, 0f, 0.3f, 4f, wallC, obs);
+            WallSeg("Wall_S_2", shell, 14f, 0f, 52f, 0f, 0.3f, 4f, wallC, obs);
+            WallSeg("Wall_S_3", shell, 60f, 0f, W, 0f, 0.3f, 4f, wallC, obs);
+            WallSeg("Wall_N", shell, 0f, D, W, D, 0.3f, 4f, wallC, obs);
+            WallSeg("Wall_W", shell, 0f, 0f, 0f, D, 0.3f, 4f, wallC, obs);
+            WallSeg("Wall_E", shell, W, 0f, W, D, 0.3f, 4f, wallC, obs);
+            // 왼쪽 열 ↔ Main 경계: Station 아래(z 13.1)부터 위까지만 벽. Storage 문 z 20.6~24.1
+            WallSeg("Divider_Station", shell, SPLIT, Z_STATION_S, SPLIT, Z_STATION_N, 0.25f, 4f, wallC, obs);
+            WallSeg("Divider_Storage", shell, SPLIT, 24.1f, SPLIT, D, 0.25f, 4f, wallC, obs);
+            // Storage / Station 벽 (6 m 개구부 x 10~16)
+            WallSeg("Storage_S_1", shell, 0f, Z_STATION_N, 10f, Z_STATION_N, 0.2f, 4f, wallC, obs);
+            WallSeg("Storage_S_2", shell, 16f, Z_STATION_N, SPLIT, Z_STATION_N, 0.2f, 4f, wallC, obs);
+            // Station / Information 벽 (문 x 1~3.5)
+            WallSeg("Station_S", shell, 3.5f, Z_STATION_S, SPLIT, Z_STATION_S, 0.2f, 4f, wallC, obs);
+            // Information 구역 안내 카운터 + 서브 전시 받침대
+            Color deskC = new Color(0.75f, 0.72f, 0.68f);
+            Box("InfoDesk", shell, new Vector3(20f, 0.5f, 9f), new Vector3(6f, 1f, 2f), deskC, obs);
+            Color pedC = new Color(0.45f, 0.33f, 0.24f);
+            Box("SubDisplay_1", shell, new Vector3(5f, 0.45f, 9f), new Vector3(0.8f, 0.9f, 0.8f), pedC, obs);
+            Box("SubDisplay_2", shell, new Vector3(9f, 0.45f, 9f), new Vector3(0.8f, 0.9f, 0.8f), pedC, obs);
+
+            // Main Display zone 가벽 (높이 2.4 m, 두께 0.3 m)
+            var exhibit = new GameObject("MainDisplay_Walls").transform;
+            Color pw = Color.white;
+            WallSeg("Wall_Long_North", exhibit, 31f, 29f, 60f, 29f, 0.3f, 2.4f, pw, obs);
+            WallSeg("Wall_Long_South", exhibit, 31f, 6f, 48f, 6f, 0.3f, 2.4f, pw, obs);
+            WallSeg("Wall_Diagonal_West", exhibit, 31f, 24f, 39f, 15f, 0.3f, 2.4f, pw, obs);
+            WallSeg("Wall_Diagonal_East", exhibit, 55f, 24f, 62f, 15f, 0.3f, 2.4f, pw, obs);
+            WallSeg("Panel_Mid", exhibit, 44f, 17f, 44f, 24f, 0.3f, 2.4f, pw, obs);
+            WallSeg("Panel_East", exhibit, 51f, 9f, 51f, 15f, 0.3f, 2.4f, pw, obs);
+            Box("Center_Platform", exhibit, new Vector3(47f, 0.25f, 13f), new Vector3(3f, 0.5f, 2.5f), new Color(0.95f, 0.95f, 0.95f), obs);
+            int k = 0;
+            for (float x = 33f; x <= 45f; x += 4f)
+                Box("Pedestal_" + (k++), exhibit, new Vector3(x, 0.45f, 2.5f), new Vector3(0.8f, 0.9f, 0.8f), pedC, obs);
+
+            // 충전 도크 2개 (Robot Station 안, 문 쪽(남쪽)을 바라봄), 집결 지점, 출구 지점
+            var station = new GameObject("RobotStation").transform;
+            MakeDock("Dock1", station, new Vector3(8f, 0f, 17.5f));
+            MakeDock("Dock2", station, new Vector3(13f, 0f, 17.5f));
+            var gather = new GameObject("GatherPoint");
+            gather.transform.position = new Vector3(20f, 0f, 5.5f);           // 안내 데스크 앞 (데스크 x 17~23, z 8~10)
+            gather.transform.rotation = Quaternion.Euler(0f, 180f, 0f);       // 남쪽(왼쪽 출입구에서 들어오는 관람객)을 바라봄
+            var exitP = new GameObject("ExitPoint");
+            exitP.transform.position = new Vector3(56f, 0f, 7f);
+            exitP.transform.rotation = Quaternion.Euler(0f, 180f, 0f);        // 출구(남쪽)를 향함
+
+            // 전역 경로 플래너 (정적 지도)
+            var gridGo = new GameObject("NavGrid");
+            var grid = gridGo.AddComponent<GridPlanner>();
+            grid.origin = Vector2.zero; grid.size = new Vector2(W, D);
+            grid.staticMask = 1 << obs;
+
+            var cam = Camera.main;
+            if (cam != null)
+            {
+                cam.transform.position = new Vector3(8f, 6f, 8f);
+                cam.transform.rotation = Quaternion.Euler(25f, 0f, 0f);
+                cam.farClipPlane = 500f;
+                var fc = cam.gameObject.AddComponent<FollowCamera>();
+                fc.topDownCenter = new Vector3(W * 0.5f, 0f, D * 0.5f);
+                fc.topDownHeight = 60f;
+            }
+            new GameObject("SimHUD").AddComponent<SimHUD>();
+
+            if (!AssetDatabase.IsValidFolder(SceneFolder))
+            {
+                AssetDatabase.CreateFolder(ARIUrdfLoader.PackageRoot, "Scenes");
+            }
+            EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), SceneFolder + "/ARI_Exhibition.unity");
+            Debug.Log("[ARI Lab] 전시장 씬 생성 완료 (66.5 x 34.1 m, 도크 2). 다음: 메뉴 2 (로봇 2대) → 3 (작품·경로) → 4 (관람객) → Play 후 숫자키 1");
+        }
+
+        static void MakeDock(string name, Transform parent, Vector3 pos)
+        {
+            var dock = new GameObject(name);
+            dock.transform.SetParent(parent, false);
+            dock.transform.position = pos;
+            dock.transform.rotation = Quaternion.Euler(0f, 180f, 0f);   // 로봇이 도킹했을 때 바라보는 방향 = 남쪽(문 쪽)
+            var pad = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            pad.name = "DockPad";
+            Object.DestroyImmediate(pad.GetComponent<Collider>());
+            pad.transform.SetParent(dock.transform, false);
+            pad.transform.localScale = new Vector3(1.2f, 0.02f, 1.2f);
+            pad.transform.localPosition = new Vector3(0f, 0.01f, 0f);
+            Paint(pad, new Color(0.3f, 0.6f, 1f));
+            // 도크 본체 (로봇 뒤쪽, 벽 쪽) — 후면 카메라가 보는 표식
+            var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            body.name = "DockBody";
+            Object.DestroyImmediate(body.GetComponent<Collider>());
+            body.transform.SetParent(dock.transform, false);
+            body.transform.localPosition = new Vector3(0f, 0.3f, -0.8f);
+            body.transform.localScale = new Vector3(0.8f, 0.6f, 0.3f);
+            Paint(body, new Color(0.2f, 0.35f, 0.7f));
+        }
+
+        // ------------------------------------------------------------------ 2. 로봇 2대 + 센서 + 시나리오
+        [MenuItem("ARI Lab/2. 아리 로봇 2대 불러오기 (URDF + 센서 + 시나리오)", false, 20)]
+        public static void LoadRobots()
+        {
+            if (FindInScene<RobotController>() != null &&
+                !EditorUtility.DisplayDialog("ARI Lab", "씬에 이미 로봇이 있습니다. 추가로 만들까요?", "만들기", "취소"))
+                return;
+            var docks = new[] { GameObject.Find("Dock1"), GameObject.Find("Dock2") };
+            var gather = GameObject.Find("GatherPoint");
+            var exitP = GameObject.Find("ExitPoint");
+            var tour = GameObject.Find("TourPath");
+
+            var selGo = GameObject.Find("Scenario");
+            if (selGo == null) { selGo = new GameObject("Scenario"); Undo.RegisterCreatedObjectUndo(selGo, "Create Scenario"); }
+            var sel = selGo.GetComponent<ScenarioSelector>();
+            if (sel == null) sel = selGo.AddComponent<ScenarioSelector>();
+
+            for (int i = 0; i < 2; i++)
+            {
+                var model = ARIUrdfLoader.Load(ARIUrdfLoader.DefaultUrdfPath);
+                if (model == null) return;
+                Undo.RegisterCreatedObjectUndo(model, "Load ARI");
+                var rc = BuildRig(model.transform, "ARI_" + (i + 1), docks[i] != null ? docks[i].transform : null, gather, exitP, tour);
+                sel.robots.Add(rc);
+            }
+            var cam = Camera.main;
+            if (cam != null)
+            {
+                var fc = cam.GetComponent<FollowCamera>();
+                if (fc == null) fc = cam.gameObject.AddComponent<FollowCamera>();
+                fc.target = sel.robots[0].transform;
+                sel.followCamera = fc;
+            }
+            var player = FindInScene<VisitorController>();
+            if (player != null) sel.playerVisitor = player;
+            var hud = FindInScene<SimHUD>();
+            if (hud == null) hud = new GameObject("SimHUD").AddComponent<SimHUD>();
+            hud.scenario = sel;
+            EditorUtility.SetDirty(hud); EditorUtility.SetDirty(sel);
+            Selection.activeGameObject = selGo;
+            MarkDirty();
+            Debug.Log("[ARI Lab] 로봇 2대 세팅 완료 (Dock1, Dock2). " + (tour != null ? "TourPath 연결됨. " : "메뉴 3 으로 작품·경로를 만드세요. ") + "Play 후 숫자키 1 = 전체 사이클.");
+        }
+
+        static RobotController BuildRig(Transform model, string name, Transform dock, GameObject gather, GameObject exitP, GameObject tour)
+        {
+            int obs = EnsureLayer(ObstacleLayerName);
+            int vis = EnsureLayer(VisitorLayerName);
+            int obsMask = (1 << obs) | (1 << vis);
+
+            var rigGo = new GameObject(name);
+            Undo.RegisterCreatedObjectUndo(rigGo, "Create " + name);
+            var rig = rigGo.transform;
+            model.SetParent(rig, false);
+            model.localPosition = Vector3.zero; model.localRotation = Quaternion.identity;
+            if (dock != null) rig.SetPositionAndRotation(dock.position, dock.rotation);
+
+            var rb = rigGo.AddComponent<Rigidbody>();
+            rb.isKinematic = true; rb.useGravity = false; rb.interpolation = RigidbodyInterpolation.Interpolate;
+            var cap = rigGo.AddComponent<CapsuleCollider>();
+            cap.isTrigger = true; cap.direction = 1; cap.radius = 0.3f; cap.height = 1.6f; cap.center = new Vector3(0f, 0.85f, -0.22f);
+
+            var drive = rigGo.AddComponent<DiffDriveController>();
+            var monitor = rigGo.AddComponent<CollisionMonitor>(); monitor.countMask = obsMask;
+            rigGo.AddComponent<ARIArmSwing>();
+            var gesture = rigGo.AddComponent<ARIArmGesture>();
+            var led = rigGo.AddComponent<StatusLed>();
+            var screen = rigGo.AddComponent<ScreenDisplay>();
+
+            // ---- 센서 5종
+            Transform torsoCamLink = NavMath.FindDeep(rig, "torso_front_camera_link");
+            Transform headCamLink = NavMath.FindDeep(rig, "head_front_camera_link");
+            Transform backCamLink = NavMath.FindDeep(rig, "torso_back_camera_pose_frame");
+
+            var depthGo = new GameObject("Sensor_FrontCamera_Depth");
+            if (torsoCamLink != null) { depthGo.transform.SetParent(torsoCamLink, false); depthGo.transform.rotation = Quaternion.LookRotation(torsoCamLink.forward, Vector3.up); }
+            else { depthGo.transform.SetParent(rig, false); depthGo.transform.localPosition = new Vector3(0f, 1.10f, -0.10f); depthGo.transform.localRotation = Quaternion.Euler(42.5f, 0f, 0f); }
+            var depth = depthGo.AddComponent<DepthCameraSensor>();
+            depth.reference = rig; depth.obstacleMask = obsMask; depth.visitorMask = 1 << vis; depth.maxRange = 6f; depth.displayName = "front camera depth";
+
+            var headGo = new GameObject("Sensor_FrontCamera_RGB");
+            if (headCamLink != null) { headGo.transform.SetParent(headCamLink, false); headGo.transform.rotation = Quaternion.LookRotation(headCamLink.forward, Vector3.up); }
+            else { headGo.transform.SetParent(rig, false); headGo.transform.localPosition = new Vector3(0f, 1.59f, -0.12f); }
+            var view = headGo.AddComponent<RobotCameraView>();
+            var frontDet = headGo.AddComponent<VisitorDetector>();
+            frontDet.mask = obsMask; frontDet.hfovDeg = 62f; frontDet.maxDistance = 8f;
+
+            var rearGo = new GameObject("Sensor_RearCamera");
+            if (backCamLink != null) { rearGo.transform.SetParent(backCamLink, false); rearGo.transform.rotation = Quaternion.LookRotation(backCamLink.forward, Vector3.up); }
+            else { rearGo.transform.SetParent(rig, false); rearGo.transform.localPosition = new Vector3(0f, 1.16f, -0.33f); rearGo.transform.localRotation = Quaternion.Euler(0f, 180f, 0f); }
+            var rearDet = rearGo.AddComponent<VisitorDetector>();
+            rearDet.mask = obsMask; rearDet.hfovDeg = 120f; rearDet.maxDistance = 8f;
+
+            var lidarGo = new GameObject("Sensor_Lidar");
+            lidarGo.transform.SetParent(rig, false);
+            lidarGo.transform.localPosition = new Vector3(0f, 0.39f, -0.40f);
+            lidarGo.transform.localRotation = Quaternion.Euler(0f, 160f, 0f);
+            var lidar = lidarGo.AddComponent<RangeSensor2D>();
+            lidar.reference = rig; lidar.height = 0f; lidar.minAngleDeg = -145f; lidar.maxAngleDeg = 100f; lidar.rayCount = 246;
+            lidar.maxRange = 15f; lidar.updateHz = 10f; lidar.noiseStdDev = 0.01f; lidar.obstacleMask = obsMask; lidar.visitorMask = 1 << vis; lidar.displayName = "LiDAR";
+
+            var fusion = rigGo.AddComponent<ScanFusion>();
+            fusion.reference = rig; fusion.sources.Add(depth); fusion.sources.Add(lidar); fusion.displayName = "front camera + LiDAR";
+
+            // ---- 내비게이션(A* + APF)·도슨트·로봇 컨트롤러
+            var nav = rigGo.AddComponent<RouteNavigator>();
+            nav.scanSource = fusion; nav.enabled = false;
+            var docent = rigGo.AddComponent<DocentTour>();
+            if (tour != null) docent.tourRoot = tour.transform;
+            docent.frontDetector = frontDet; docent.rearDetector = rearDet; docent.enabled = false;
+
+            var rc = rigGo.AddComponent<RobotController>();
+            rc.robotName = name; rc.dock = dock;
+            if (gather != null) rc.gatherPoint = gather.transform;
+            if (exitP != null) rc.exitPoint = exitP.transform;
+            rc.drive = drive; rc.nav = nav; rc.docent = docent; rc.monitor = monitor; rc.led = led; rc.screen = screen; rc.gesture = gesture;
+            rc.frontDepth = depth; rc.lidar = lidar; rc.fusion = fusion; rc.frontDetector = frontDet; rc.rearDetector = rearDet; rc.cameraView = view;
+            return rc;
+        }
+
+        struct ExhibitSpec
+        {
+            public string title, desc; public Exhibit.ViewingType type; public float dwell;
+            public Vector3 pos; public Vector3 normal; public bool sculpture; public Color color;
+            public ExhibitSpec(string t, string d, Exhibit.ViewingType ty, float dw, Vector3 p, Vector3 n, bool sc, Color c)
+            { title = t; desc = d; type = ty; dwell = dw; pos = p; normal = n; sculpture = sc; color = c; }
+        }
+
+        static GameObject MakeExhibit(ExhibitSpec e, Transform parent, int layer, int index)
+        {
+            GameObject go;
+            Vector3 n = e.normal.normalized;
+            if (e.sculpture)
+            {
+                go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+                go.transform.position = e.pos;
+                go.transform.localScale = new Vector3(0.8f, 0.9f, 0.8f);
+            }
+            else
+            {
+                // 벽 그림: 1.8 x 1.2 x 0.06 m 판, 법선이 관람객 쪽을 향하도록
+                go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                go.transform.position = e.pos;
+                go.transform.rotation = Quaternion.LookRotation(n, Vector3.up);
+                go.transform.localScale = new Vector3(1.8f, 1.2f, 0.06f);
+            }
+            go.name = "Exhibit_" + (index + 1) + "_" + e.title;
+            go.transform.SetParent(parent, true);
+            go.layer = layer;
+            go.isStatic = true;
+            Paint(go, e.color);
+            var ex = go.AddComponent<Exhibit>();
+            ex.title = e.title; ex.description = e.desc; ex.viewing = e.type; ex.dwellTime = e.dwell; ex.approachDir = n;
+            ex.EnsureBoundary();
+            // 이름표
+            var label = new GameObject("Label");
+            label.transform.SetParent(go.transform, false);
+            label.transform.localPosition = Vector3.zero;
+            label.transform.localScale = Vector3.one;
+            var tm = label.AddComponent<TextMesh>();
+            tm.text = (index + 1) + ". " + e.title + "\n[" + e.type + "]";
+            tm.characterSize = 0.08f; tm.fontSize = 48; tm.anchor = TextAnchor.LowerCenter; tm.alignment = TextAlignment.Center;
+            tm.color = Color.black;
+            label.transform.position = e.pos + Vector3.up * (e.sculpture ? 1.1f : 0.75f) + n * 0.1f;
+            label.transform.rotation = Quaternion.LookRotation(-n, Vector3.up);
+            return go;
+        }
+
+        [MenuItem("ARI Lab/3. 작품 배치 + 투어 경로 생성", false, 30)]
+        public static void CreateExhibitsAndTour()
+        {
+            if (GameObject.Find("Zone_MainDisplay") == null)
+            {
+                EditorUtility.DisplayDialog("ARI Lab", "전시장 씬(메뉴 1)에서 실행하세요.", "OK");
+                return;
+            }
+            int obs = EnsureLayer(ObstacleLayerName);
+            var old = GameObject.Find("Exhibits");
+            if (old != null)
+            {
+                if (!EditorUtility.DisplayDialog("ARI Lab", "이미 Exhibits 가 있습니다. 지우고 다시 만들까요? (TourPath 도 다시 만듭니다)", "다시 만들기", "취소")) return;
+                Undo.DestroyObjectImmediate(old);
+            }
+            var oldTour = GameObject.Find("TourPath");
+            if (oldTour != null) Undo.DestroyObjectImmediate(oldTour);
+
+            // 가벽 법선 = 작품에서 관람객(로봇)이 서는 쪽
+            Vector3 nDW = new Vector3(9f, 0f, 8f).normalized;      // Wall_Diagonal_West (31,24)-(39,15) 의 북동쪽
+            Vector3 nDE = new Vector3(-9f, 0f, -7f).normalized;    // Wall_Diagonal_East (55,24)-(62,15) 의 남서쪽
+            // 방문 순서대로 (집결 지점 (30,9) 에서 출발 → 출구 (56,7) 로 끝남)
+            var specs = new[] {
+                new ExhibitSpec("촉각 부조", "손으로 만져 볼 수 있는 부조 작품입니다. 가까이 다가가 질감을 느껴 보세요.", Exhibit.ViewingType.Touch, 9f,
+                    new Vector3(38f, 1.2f, 6.18f), Vector3.forward, false, new Color(0.75f, 0.65f, 0.5f)),
+                new ExhibitSpec("풍경화", "대각선 벽의 풍경화. 1 m 거리에서 감상합니다.", Exhibit.ViewingType.Close, 8f,
+                    new Vector3(35f, 1.4f, 19.5f) + nDW * 0.18f, nDW, false, new Color(0.4f, 0.7f, 0.5f)),
+                new ExhibitSpec("대형 벽화", "폭 6 m 의 벽화. 전체 구도를 보려면 한발 물러서서 감상하세요.", Exhibit.ViewingType.Distant, 10f,
+                    new Vector3(37f, 1.4f, 28.82f), Vector3.back, false, new Color(0.35f, 0.45f, 0.8f)),
+                new ExhibitSpec("초상화", "작은 초상화. 붓 터치가 보이도록 가까이서 감상합니다.", Exhibit.ViewingType.Close, 8f,
+                    new Vector3(43.82f, 1.4f, 21f), Vector3.left, false, new Color(0.8f, 0.5f, 0.3f)),
+                new ExhibitSpec("조각상", "중앙 단 위의 조각. 단 위로 올라갈 수 없으니 2.5 m 밖에서 감상합니다.", Exhibit.ViewingType.Distant, 10f,
+                    new Vector3(47f, 1.4f, 13f), Vector3.back, true, new Color(0.9f, 0.9f, 0.85f)),
+                new ExhibitSpec("추상화", "북쪽 벽의 추상화. 색면의 대비가 특징입니다.", Exhibit.ViewingType.Close, 8f,
+                    new Vector3(53f, 1.4f, 28.82f), Vector3.back, false, new Color(0.85f, 0.3f, 0.5f)),
+                new ExhibitSpec("미디어 아트", "동쪽 대각선 벽의 영상 작품. 화면 앞 1 m 에서 감상합니다.", Exhibit.ViewingType.Close, 8f,
+                    new Vector3(58.5f, 1.4f, 19.5f) + nDE * 0.18f, nDE, false, new Color(0.2f, 0.25f, 0.3f)) };
+
+            var group = new GameObject("Exhibits");
+            Undo.RegisterCreatedObjectUndo(group, "Create Exhibits");
+            var tour = new GameObject("TourPath");
+            Undo.RegisterCreatedObjectUndo(tour, "Create TourPath");
+            for (int i = 0; i < specs.Length; i++)
+            {
+                var go = MakeExhibit(specs[i], group.transform, obs, i);
+                var ex = go.GetComponent<Exhibit>();
+                var st = new GameObject("Stop" + (i + 1)).transform;
+                st.SetParent(tour.transform, false);
+                st.position = ex.StandPoint;
+                st.rotation = Quaternion.LookRotation(-specs[i].normal.normalized, Vector3.up);
+                st.gameObject.AddComponent<TourStop>().exhibit = ex;
+                var exMarker = new GameObject("Exhibit").transform;
+                exMarker.SetParent(st, false);
+                exMarker.position = NavMath.Flat(ex.transform.position);
+            }
+            foreach (var d in FindAllInScene<DocentTour>()) { d.tourRoot = tour.transform; EditorUtility.SetDirty(d); }
+            Selection.activeGameObject = group;
+            MarkDirty();
+            Debug.Log("[ARI Lab] 작품 " + specs.Length + "개 + TourPath Stop1~" + specs.Length + " 생성 (Touch 0.35 / Close 1.0 / Distant 2.5 m 바운더리). 로봇이 있으면 연결됨.");
+        }
+
+        static GameObject MakeVisitor(string name, Vector3 pos, Color color, int layer)
+        {
+            // 사람 = 지름 0.5 m, 키 1.7 m 원기둥
+            var human = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            human.name = name;
+            Undo.RegisterCreatedObjectUndo(human, "Create Visitor");
+            human.transform.position = new Vector3(pos.x, 0.85f, pos.z);
+            human.transform.localScale = new Vector3(0.5f, 0.85f, 0.5f);
+            Object.DestroyImmediate(human.GetComponent<Collider>());
+            var mc = human.AddComponent<MeshCollider>();
+            mc.convex = true;
+            Paint(human, color);
+            var rb = human.AddComponent<Rigidbody>();
+            rb.isKinematic = true;
+            rb.useGravity = false;
+            // 앞 방향 표시(코)
+            var nose = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            nose.name = "Nose";
+            Object.DestroyImmediate(nose.GetComponent<Collider>());
+            nose.transform.SetParent(human.transform, false);
+            nose.transform.localPosition = new Vector3(0f, 0.75f, 0.55f);
+            nose.transform.localScale = new Vector3(0.3f, 0.08f, 0.3f);
+            Paint(nose, new Color(1f, 0.85f, 0.2f));
+            SetLayerRecursive(human, layer);
+            return human;
+        }
+
+        [MenuItem("ARI Lab/4. 관람객(원기둥) 만들기 - 무작위 6명 + 조종용 1명", false, 40)]
+        public static void CreateVisitors()
+        {
+            EnsureLayer(ObstacleLayerName);
+            int vis = EnsureLayer(VisitorLayerName);
+            Vector2 aMin = new Vector2(27.5f, 1f), aMax = new Vector2(65.5f, 33f);   // Main Display zone
+            var starts = new[] { new Vector3(33f, 0f, 12f), new Vector3(42f, 0f, 9f), new Vector3(50f, 0f, 26f),
+                                 new Vector3(57f, 0f, 10f), new Vector3(63f, 0f, 20f), new Vector3(40f, 0f, 26f) };
+            var group = GameObject.Find("Visitors");
+            if (group == null) { group = new GameObject("Visitors"); Undo.RegisterCreatedObjectUndo(group, "Create Visitors"); }
+            int baseIndex = group.transform.childCount;
+            var palette = new[] { new Color(0.25f, 0.45f, 0.95f), new Color(0.2f, 0.65f, 0.55f), new Color(0.6f, 0.35f, 0.85f),
+                                  new Color(0.3f, 0.3f, 0.35f), new Color(0.85f, 0.3f, 0.45f), new Color(0.5f, 0.5f, 0.2f) };
+            for (int i = 0; i < starts.Length; i++)
+            {
+                var h = MakeVisitor("Visitor_" + (baseIndex + i), starts[i], palette[i % palette.Length], vis);
+                h.transform.SetParent(group.transform, true);
+                var w = h.AddComponent<RandomWalker>();
+                w.areaMin = aMin; w.areaMax = aMax; w.randomSeed = 1000 + baseIndex + i;
+            }
+            // 조종용 관람객 (주황): 시나리오 7 에서 방향키로 움직임
+            if (FindInScene<VisitorController>() == null)
+            {
+                var p = MakeVisitor("Visitor_Player", new Vector3(31f, 0f, 6f), new Color(1f, 0.55f, 0.1f), vis);
+                p.transform.SetParent(group.transform, true);
+                var w = p.AddComponent<RandomWalker>();
+                w.areaMin = aMin; w.areaMax = aMax; w.randomSeed = 777;
+                var vc = p.AddComponent<VisitorController>();
+                var sel = FindInScene<ScenarioSelector>();
+                if (sel != null) { sel.playerVisitor = vc; EditorUtility.SetDirty(sel); }
+            }
+            Selection.activeGameObject = group;
+            MarkDirty();
+            Debug.Log("[ARI Lab] 관람객 " + starts.Length + "명 + 조종용 Visitor_Player 생성. Play 중 7 키로 방향키 조종.");
+        }
+
+        [MenuItem("ARI Lab/5. 선택한 오브젝트를 장애물로 만들기 (외부 에셋용)", false, 50)]
+        public static void MakeSelectedObstacle()
+        {
+            int obs = EnsureLayer(ObstacleLayerName);
+            foreach (var go in Selection.gameObjects)
+            {
+                Undo.RegisterFullObjectHierarchyUndo(go, "Make Obstacle");
+                SetLayerRecursive(go, obs);
+                foreach (var mf in go.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    if (mf.GetComponent<Collider>() == null)
+                        mf.gameObject.AddComponent<MeshCollider>().sharedMesh = mf.sharedMesh;
+                }
+                foreach (var t in go.GetComponentsInChildren<Transform>(true)) t.gameObject.isStatic = true;
+            }
+            MarkDirty();
+            Debug.Log("[ARI Lab] " + Selection.gameObjects.Length + "개 오브젝트를 Obstacle 레이어 + MeshCollider 로 설정");
+        }
+
+    }
+}

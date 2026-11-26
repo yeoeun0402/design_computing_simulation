@@ -1,0 +1,133 @@
+// ARI Unity Lab - Exhibit: 전시 작품. 도슨트 로봇이 멈춰서 설명하는 대상.
+//   - viewing(관람 유형)에 따라 바운더리 반경이 다르다: Touch(만져도 됨) < Close(가까이) < Distant(멀리서)
+//   - 바운더리는 Obstacle 레이어의 보이지 않는 콜라이더(자식 "Boundary")라 로봇·관람객 모두 안으로 못 들어간다
+//   - 로봇 정지점 = 작품 위치 + approachDir * (바운더리 반경 + standoff). 메뉴 4 가 TourPath 를 이걸로 만든다
+using UnityEngine;
+
+namespace ARILab
+{
+    public class Exhibit : MonoBehaviour
+    {
+        public enum ViewingType { Touch, Close, Distant }
+
+        [Header("작품 정보")]
+        public string title = "작품";
+        [TextArea(2, 4)] public string description = "";
+        [Tooltip("관람 유형: Touch 만져도 됨 / Close 가까이서 관람 / Distant 멀리서 관람")]
+        public ViewingType viewing = ViewingType.Close;
+
+        [Header("바운더리 (m)")]
+        [Tooltip("0 이면 관람 유형 기본값 사용: Touch 0.35 / Close 1.0 / Distant 2.5")]
+        public float boundaryRadiusOverride = 0f;
+        [Tooltip("로봇이 바운더리에서 추가로 떨어져 서는 거리")]
+        public float standoff = 0.7f;
+        [Tooltip("작품에서 로봇이 서는 쪽 방향 (월드, 수평). 벽 그림이면 벽의 법선")]
+        public Vector3 approachDir = Vector3.back;
+
+        [Header("도슨트")]
+        [Tooltip("이 작품 앞에서 설명하는 시간 s")]
+        public float dwellTime = 8f;
+
+        public float BoundaryRadius
+        {
+            get
+            {
+                if (boundaryRadiusOverride > 0f) return boundaryRadiusOverride;
+                switch (viewing)
+                {
+                    case ViewingType.Touch: return 0.35f;
+                    case ViewingType.Distant: return 2.5f;
+                    default: return 1.0f;
+                }
+            }
+        }
+
+        public float StandDistance { get { return BoundaryRadius + standoff; } }
+
+        public Vector3 StandPoint
+        {
+            get
+            {
+                Vector3 d = NavMath.Flat(approachDir);
+                if (d.sqrMagnitude < 1e-6f) d = Vector3.back;
+                Vector3 p = NavMath.Flat(transform.position) + d.normalized * StandDistance;
+                return p;
+            }
+        }
+
+        public Color TypeColor
+        {
+            get
+            {
+                switch (viewing)
+                {
+                    case ViewingType.Touch: return new Color(0.2f, 0.8f, 0.4f);
+                    case ViewingType.Distant: return new Color(0.9f, 0.3f, 0.3f);
+                    default: return new Color(0.95f, 0.7f, 0.2f);
+                }
+            }
+        }
+
+        public string ViewingLabel
+        {
+            get
+            {
+                switch (viewing)
+                {
+                    case ViewingType.Touch: return "Touch (만져도 됨)";
+                    case ViewingType.Distant: return "Distant (멀리서)";
+                    default: return "Close (가까이)";
+                }
+            }
+        }
+
+        void Awake() { EnsureBoundary(); }
+
+        /// <summary>바운더리 콜라이더(자식 "Boundary")를 만들거나 반경을 갱신. 레이어는 Obstacle.</summary>
+        public void EnsureBoundary()
+        {
+            Transform b = transform.Find("Boundary");
+            if (b == null)
+            {
+                b = new GameObject("Boundary").transform;
+                b.SetParent(transform, false);
+                b.localPosition = Vector3.zero;
+                b.gameObject.AddComponent<CapsuleCollider>();
+            }
+            var cap = b.GetComponent<CapsuleCollider>();
+            // 부모 스케일 영향을 빼고 월드 반경이 BoundaryRadius 가 되게
+            float s = Mathf.Max(transform.lossyScale.x, transform.lossyScale.z, 1e-3f);
+            // 높이를 반경보다 충분히 크게 해서 (Unity 는 height < 2r 이면 구가 됨) 수평 단면이 어느 높이에서나 원이 되게 함
+            float sy = Mathf.Max(transform.lossyScale.y, 1e-3f);
+            cap.direction = 1;
+            cap.radius = BoundaryRadius / s;
+            cap.height = (2f * BoundaryRadius + 1.0f) / sy;
+            cap.center = new Vector3(0f, (0.5f - transform.position.y) / sy, 0f);
+            int obs = LayerMask.NameToLayer("Obstacle");
+            if (obs >= 0) b.gameObject.layer = obs;
+        }
+
+        void OnDrawGizmos()
+        {
+            Vector3 c = NavMath.Flat(transform.position) + Vector3.up * 0.03f;
+            Gizmos.color = TypeColor;
+            DrawCircle(c, BoundaryRadius);
+            Gizmos.color = new Color(TypeColor.r, TypeColor.g, TypeColor.b, 0.5f);
+            Gizmos.DrawLine(c, StandPoint + Vector3.up * 0.03f);
+            Gizmos.DrawWireSphere(StandPoint + Vector3.up * 0.03f, 0.25f);
+        }
+
+        static void DrawCircle(Vector3 c, float r)
+        {
+            const int n = 36;
+            Vector3 prev = c + new Vector3(r, 0f, 0f);
+            for (int i = 1; i <= n; i++)
+            {
+                float a = i * 2f * Mathf.PI / n;
+                Vector3 p = c + new Vector3(Mathf.Cos(a) * r, 0f, Mathf.Sin(a) * r);
+                Gizmos.DrawLine(prev, p);
+                prev = p;
+            }
+        }
+    }
+}

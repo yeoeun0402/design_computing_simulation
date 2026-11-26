@@ -1,0 +1,468 @@
+// ARI Unity Lab - Tangent Bug 장애물 회피 내비게이션
+//
+// 원본(오픈소스) : filipelbc/tangentbug  (MIT License, ROS C++)  https://github.com/filipelbc/tangentbug
+//   - 목표 방향 경로 검사(CheckGoalDir), 레이저 불연속점(tangent) 검출, 퍼지 속도 제어기를 C# 로 이식.
+// 보강 : Choset et al. "Principles of Robot Motion" 2장의 Tangent Bug 정의를 따라
+//   - 불연속점 선택을 휴리스틱 d(x,O)+d(O,goal) 최소화로 변경
+//   - 휴리스틱이 증가(지역 최소)하면 경계 추종(Boundary Following) 모드로 전환
+//   - d_reach < d_followed 이면 다시 목표로 이동(Motion-to-Goal)
+//   - 원본의 무한 진동(TODO FIXME) 문제와 속도 스케일(k) 방향 버그 수정
+//
+// 사용: 로봇(ARI_Rig)에 DiffDriveController, RangeSensor2D 와 함께 붙이고 goal 에 목표 Transform 지정.
+using System;
+using UnityEngine;
+
+namespace ARILab
+{
+    [RequireComponent(typeof(DiffDriveController))]
+    public class TangentBugNavigator : MonoBehaviour
+    {
+        public enum NavState { Idle, MotionToGoal, BoundaryFollowing, AtGoal, Unreachable }
+
+        [Header("목표 (Goal)")]
+        public Transform goal;
+        [Tooltip("이 거리 안에 들어오면 도착")]
+        public float goalTolerance = 0.3f;
+        [Tooltip("도착 후 이 거리 이상 멀어지면 다시 출발 (히스테리시스)")]
+        public float goalToleranceExit = 0.6f;
+        [Tooltip("도착 후 이 대상을 바라봄 (선택)")]
+        public Transform faceWhenArrived;
+
+        [Header("속도 - 원본 퍼지 제어기 파라미터")]
+        [Tooltip("vdmax: 최대 선속도 m/s")]
+        public float maxLinearSpeed = 0.8f;
+        [Tooltip("vamax: 최대 각속도 rad/s")]
+        public float maxAngularSpeed = 1.2f;
+        [Tooltip("atoli: 이 각도(rad) 이내면 직진")]
+        public float angleTolInner = 0.1f;
+        [Tooltip("atole: 이 각도(rad) 이상이면 제자리 회전")]
+        public float angleTolOuter = 0.6f;
+        [Tooltip("dtoli: 감속 끝 거리 m")]
+        public float distTolInner = 0.1f;
+        [Tooltip("dtole: 감속 시작 거리 m")]
+        public float distTolOuter = 0.8f;
+
+        [Header("장애물 회피 파라미터")]
+        [Tooltip("wid: 로봇 반폭 + 여유 m (ARI 회전 반경 약 0.66 m)")]
+        public float clearance = 0.7f;
+        [Tooltip("목표 방향 통로 검사 폭 m (clearance 보다 약간 작게 → 모서리에서 떨림 방지)")]
+        public float pathClearance = 0.55f;
+        [Tooltip("경계 추종 시 장애물과 유지할 거리 m")]
+        public float followDistance = 1.0f;
+        [Tooltip("경계 추종 거리 보정 게인")]
+        public float followGain = 1.0f;
+        [Tooltip("d_reach 가 d_followed 보다 이만큼 작아지면 경계 추종 종료")]
+        public float leaveMargin = 0.2f;
+        [Tooltip("휴리스틱이 증가한 상태가 이 시간(s) 지속되면 지역 최소로 판단")]
+        public float localMinPatience = 0.6f;
+        public float heuristicEps = 0.05f;
+        [Tooltip("Motion-to-Goal 중 이 시간(s) 동안 목표에 가까워지지 않으면 경계 추종으로 전환 (정체 감시)")]
+        public float stuckTime = 5f;
+        [Tooltip("정체 판정: 이 거리(m) 이상 가까워져야 진전으로 인정")]
+        public float stuckProgress = 0.3f;
+        [Tooltip("경계 추종을 시작한 뒤 최소 이동 거리 m (바로 빠져나오는 떨림 방지)")]
+        public float minFollowTravel = 1.0f;
+        [Tooltip("한 번 고른 장애물 끝점을 유지하는 반경 m (좌우로 번갈아 고르는 진동 방지)")]
+        public float commitRadius = 0.8f;
+        [Tooltip("새 끝점이 이만큼(m) 더 좋아야 바꿈")]
+        public float commitMargin = 0.5f;
+        [Tooltip("정면 ±35도 안에 이 거리보다 가까운 장애물이 있으면 전진 금지")]
+        public float stopDistanceFront = 0.55f;
+
+        [Header("몸체 안전장치 (ARI 몸통은 바퀴축 뒤쪽으로 0.6 m)")]
+        public float bodyRadius = 0.32f;
+        public float bodyTail = 0.45f;
+        public float safetyMargin = 0.12f;
+
+        [Header("센서")]
+        [Tooltip("내비게이션에 쓸 스캔. 비우면 같은 오브젝트의 RangeSensor2D. 메뉴 2 가 ScanFusion(정면 카메라 + LiDAR)을 연결함")]
+        public RangeScanSource scanSource;
+
+        [Header("디버그")]
+        public bool logStateChanges = true;
+        public bool drawDebug = true;
+
+        public NavState State { get; private set; }
+        public float DistanceToGoal { get; private set; }
+        public float DFollowed { get; private set; }
+        public float DReach { get; private set; }
+        public float LastHeadingCmd { get; private set; }
+        public event Action<NavState> OnStateChanged;
+
+        DiffDriveController drive;
+        RangeScanSource sensor;
+        RangeSensor2D defaultSensor;
+        Vector3 goalPoint;
+        bool useGoalPoint;
+        float hMin = float.PositiveInfinity;
+        float hRiseTimer;
+        bool wasPathFree = true;
+        int followSide = 1; // +1: 장애물이 오른쪽, -1: 장애물이 왼쪽
+        Vector3 hitPoint;
+        float traveledSinceHit;
+        Vector3 lastPos;
+        Vector3 goalAtStateChange;
+        Vector3 committedPoint;
+        bool hasCommit;
+        float bestDist = float.PositiveInfinity;
+        float stuckTimer;
+
+        void Awake()
+        {
+            drive = GetComponent<DiffDriveController>();
+            defaultSensor = GetComponent<RangeSensor2D>();
+            sensor = defaultSensor;
+        }
+
+        /// <summary>현재 쓰는 스캔 소스</summary>
+        public RangeScanSource ActiveSensor { get { return scanSource != null ? scanSource : defaultSensor; } }
+
+        void OnEnable()
+        {
+            State = NavState.Idle;
+            hMin = float.PositiveInfinity;
+            hRiseTimer = 0f;
+            lastPos = transform.position;
+        }
+
+        public void SetGoal(Transform t)
+        {
+            goal = t;
+            useGoalPoint = false;
+        }
+
+        public void SetGoal(Vector3 p)
+        {
+            goalPoint = p;
+            useGoalPoint = true;
+        }
+
+        public bool HasGoal { get { return useGoalPoint || goal != null; } }
+        public Vector3 CurrentGoal { get { return useGoalPoint ? goalPoint : (goal != null ? goal.position : transform.position); } }
+
+        void SetState(NavState s)
+        {
+            if (State == s) return;
+            if (logStateChanges) Debug.Log("[TangentBug] " + State + " -> " + s + "  (dist to goal " + DistanceToGoal.ToString("F2") + " m)");
+            State = s;
+            goalAtStateChange = CurrentGoal;
+            if (OnStateChanged != null) OnStateChanged(s);
+        }
+
+        void FixedUpdate()
+        {
+            float dt = Time.fixedDeltaTime;
+            if (!HasGoal)
+            {
+                SetState(NavState.Idle);
+                drive.SetCommand(0f, 0f);
+                return;
+            }
+
+            sensor = ActiveSensor;
+            if (sensor == null) { drive.SetCommand(0f, 0f); return; }
+            sensor.Scan();
+            if (!sensor.Ready) { drive.SetCommand(0f, 0f); return; }
+            Vector3 pos = transform.position;
+            Vector3 g = CurrentGoal;
+            float dl = NavMath.Flat(g - pos).magnitude;
+            float da = NavMath.RelativeAngle(transform, g);
+            DistanceToGoal = dl;
+            traveledSinceHit += NavMath.Flat(pos - lastPos).magnitude;
+            lastPos = pos;
+
+            // 목표가 크게 움직이면(사람 따라가기 등) 처음부터 다시 계획
+            if ((State == NavState.BoundaryFollowing || State == NavState.Unreachable) &&
+                NavMath.Flat(g - goalAtStateChange).magnitude > 1.0f)
+            {
+                EnterMotionToGoal();
+            }
+
+            // 1) 도착 판정
+            if (dl < goalTolerance || (State == NavState.AtGoal && dl < goalToleranceExit))
+            {
+                SetState(NavState.AtGoal);
+                float turn = 0f;
+                if (faceWhenArrived != null)
+                {
+                    float fa = NavMath.RelativeAngle(transform, faceWhenArrived.position);
+                    if (Mathf.Abs(fa) > angleTolInner) turn = Mathf.Clamp(fa * 2f, -maxAngularSpeed, maxAngularSpeed);
+                }
+                drive.SetCommand(0f, turn);
+                return;
+            }
+            if (State == NavState.Idle || State == NavState.AtGoal) EnterMotionToGoal();
+            if (State == NavState.Unreachable)
+            {
+                drive.SetCommand(0f, 0f);
+                return;
+            }
+
+            float heading = da;
+            float distCmd = dl;
+
+            // 2) Motion-to-Goal
+            if (State == NavState.MotionToGoal)
+            {
+                // 정체 감시: 일정 시간 목표에 가까워지지 않으면 경계 추종
+                if (dl < bestDist - stuckProgress) { bestDist = dl; stuckTimer = 0f; }
+                else stuckTimer += dt;
+                if (stuckTimer > stuckTime) EnterBoundaryFollowing(dl, pos);
+            }
+            if (State == NavState.MotionToGoal)
+            {
+                if (GoalPathFree(da, dl))
+                {
+                    heading = da;
+                    wasPathFree = true;
+                    hasCommit = false;
+                    hMin = float.PositiveInfinity;
+                    hRiseTimer = 0f;
+                }
+                else
+                {
+                    float tAng, tRange, h;
+                    int side;
+                    if (FindBestTangent(pos, g, out tAng, out tRange, out h, out side))
+                    {
+                        if (wasPathFree) { hMin = h; hRiseTimer = 0f; wasPathFree = false; }
+                        heading = tAng;
+                        distCmd = Mathf.Max(tRange, distTolOuter);
+                        followSide = side;
+                        if (h < hMin) { hMin = h; hRiseTimer = 0f; }
+                        else if (h > hMin + heuristicEps) hRiseTimer += dt;
+                        if (hRiseTimer > localMinPatience) EnterBoundaryFollowing(dl, pos);
+                    }
+                    else
+                    {
+                        EnterBoundaryFollowing(dl, pos);
+                    }
+                }
+            }
+
+            // 3) Boundary Following
+            if (State == NavState.BoundaryFollowing)
+            {
+                DFollowed = Mathf.Min(DFollowed, MinBoundaryDistToGoal(pos, g));
+                DReach = ComputeDReach(pos, g, da, dl);
+                if (DReach < DFollowed - leaveMargin && (traveledSinceHit > minFollowTravel || GoalPathFree(da, dl)))
+                {
+                    EnterMotionToGoal();
+                    heading = da;
+                }
+                else if (traveledSinceHit > 3f && NavMath.Flat(pos - hitPoint).magnitude < 0.4f)
+                {
+                    // 장애물을 한 바퀴 돌았는데도 떠날 지점이 없음 → 도달 불가
+                    SetState(NavState.Unreachable);
+                    drive.SetCommand(0f, 0f);
+                    return;
+                }
+                else
+                {
+                    heading = BoundaryHeading();
+                }
+                distCmd = Mathf.Max(distCmd, distTolOuter);
+            }
+
+            // 4) 퍼지 속도 제어기 (원본 UpVel 이식)
+            heading = NavMath.WrapPi(heading);
+            LastHeadingCmd = heading;
+            float k = distCmd >= distTolOuter ? 1f : Mathf.Clamp01((distCmd - distTolInner) / (distTolOuter - distTolInner));
+            float vl, va;
+            float span = angleTolOuter - angleTolInner;
+            if (heading >= angleTolOuter) { vl = 0f; va = maxAngularSpeed; }
+            else if (heading <= -angleTolOuter) { vl = 0f; va = -maxAngularSpeed; }
+            else if (heading > angleTolInner)
+            {
+                vl = (angleTolOuter - heading) / span * maxLinearSpeed * k;
+                va = (heading - angleTolInner) / span * maxAngularSpeed;
+            }
+            else if (heading < -angleTolInner)
+            {
+                vl = (angleTolOuter + heading) / span * maxLinearSpeed * k;
+                va = (heading + angleTolInner) / span * maxAngularSpeed;
+            }
+            else { vl = maxLinearSpeed * k; va = 0f; }
+
+            // 5) 안전장치: 정면이 막히면 제자리 회전만
+            if (vl > 0f && sensor.MinRangeInSector(0f, 35f * Mathf.Deg2Rad) < stopDistanceFront)
+            {
+                vl = 0f;
+                if (Mathf.Abs(va) < 0.3f * maxAngularSpeed) va = followSide * maxAngularSpeed * 0.6f;
+            }
+
+            // 6) 몸체 형상 안전장치: 앞이 너무 가까우면 후진, 뒤(꼬리)가 가까우면 전진
+            float worst = float.PositiveInfinity;
+            int wk = -1;
+            for (int i = 0; i < sensor.Ranges.Length; i++)
+            {
+                if (!sensor.Hit[i]) continue;
+                float a = sensor.Angles[i];
+                float ext = bodyRadius + (Mathf.Abs(a) > Mathf.PI * 0.5f ? bodyTail * Mathf.Abs(Mathf.Cos(a)) : 0f);
+                float m = sensor.Ranges[i] - ext;
+                if (m < worst) { worst = m; wk = i; }
+            }
+            if (wk >= 0 && worst < safetyMargin)
+            {
+                float aw = Mathf.Abs(sensor.Angles[wk]);
+                if (aw < Mathf.PI / 3f)
+                {
+                    if (sensor.MinRangeInSector(Mathf.PI, Mathf.PI / 3f) > bodyRadius + bodyTail + 0.2f) vl = Mathf.Min(vl, -0.15f);
+                    else vl = Mathf.Min(vl, 0f);
+                }
+                else if (aw > 2f * Mathf.PI / 3f)
+                {
+                    if (sensor.MinRangeInSector(0f, 35f * Mathf.Deg2Rad) > stopDistanceFront + 0.1f) vl = Mathf.Max(vl, 0.2f);
+                }
+                va *= 0.5f;
+            }
+            drive.SetCommand(vl, va);
+        }
+
+        void EnterMotionToGoal()
+        {
+            SetState(NavState.MotionToGoal);
+            hMin = float.PositiveInfinity;
+            hRiseTimer = 0f;
+            wasPathFree = true;
+            hasCommit = false;
+            bestDist = float.PositiveInfinity;
+            stuckTimer = 0f;
+        }
+
+        void EnterBoundaryFollowing(float dl, Vector3 pos)
+        {
+            SetState(NavState.BoundaryFollowing);
+            DFollowed = Mathf.Min(dl, MinBoundaryDistToGoal(pos, CurrentGoal));
+            hitPoint = pos;
+            traveledSinceHit = 0f;
+        }
+
+        /// <summary>원본 CheckGoalDir: 목표 방향으로 로봇 폭(clearance) 만큼의 통로가 비어 있는가</summary>
+        bool GoalPathFree(float da, float dl)
+        {
+            var R = sensor.Ranges; var A = sensor.Angles; var H = sensor.Hit;
+            for (int i = 0; i < R.Length; i++)
+            {
+                if (!H[i]) continue;
+                float rel = NavMath.WrapPi(A[i] - da);
+                if (Mathf.Abs(rel) > Mathf.PI * 0.5f) continue;
+                float along = R[i] * Mathf.Cos(rel);
+                float lateral = Mathf.Abs(R[i] * Mathf.Sin(rel));
+                if (along < dl && lateral <= pathClearance) return false;
+            }
+            return true;
+        }
+
+        /// <summary>레이저 불연속점(장애물 끝점) 중 휴리스틱 d(x,O)+d(O,goal) 이 최소인 것 선택</summary>
+        bool FindBestTangent(Vector3 pos, Vector3 g, out float bestAng, out float bestRange, out float bestH, out int bestSide)
+        {
+            var R = sensor.Ranges; var A = sensor.Angles; var H = sensor.Hit;
+            int n = R.Length;
+            bestAng = 0f; bestRange = 0f; bestH = float.PositiveInfinity; bestSide = 1;
+            Vector3 bestO = Vector3.zero;
+            bool found = false;
+            // 직전에 고른 끝점과 가까운 후보 (commitment)
+            bool keepFound = false;
+            float keepDist = float.PositiveInfinity, keepAng = 0f, keepRange = 0f, keepH = 0f;
+            int keepSide = 1;
+            Vector3 keepO = Vector3.zero;
+
+            for (int i = 0; i < n; i++)
+            {
+                int j = (i + 1) % n;
+                int near;
+                if (H[i] != H[j]) near = H[i] ? i : j;
+                else if (H[i] && Mathf.Abs(R[i] - R[j]) > 2f * clearance) near = R[i] < R[j] ? i : j;
+                else continue;
+
+                float r = Mathf.Max(R[near], 0.01f);
+                // near == j 이면 빈 공간이 오른쪽(각도 작은 쪽) → 끝점의 오른쪽으로 통과(장애물은 왼쪽)
+                int side = near == i ? 1 : -1;
+                float corr = side * Mathf.Asin(Mathf.Min(1f, clearance / r));
+                Vector3 O = pos + sensor.DirFromAngle(A[near]) * r;
+                float h = r + NavMath.Flat(g - O).magnitude;
+                float ang = NavMath.WrapPi(A[near] + corr);
+                if (h < bestH)
+                {
+                    bestH = h; bestAng = ang; bestRange = r; bestSide = side; bestO = O;
+                    found = true;
+                }
+                if (hasCommit)
+                {
+                    float dc = NavMath.Flat(O - committedPoint).magnitude;
+                    if (dc < commitRadius && dc < keepDist)
+                    {
+                        keepFound = true; keepDist = dc;
+                        keepAng = ang; keepRange = r; keepH = h; keepSide = side; keepO = O;
+                    }
+                }
+            }
+            if (!found) return false;
+            if (keepFound && keepH <= bestH + commitMargin)
+            {
+                bestAng = keepAng; bestRange = keepRange; bestH = keepH; bestSide = keepSide; bestO = keepO;
+            }
+            committedPoint = bestO;
+            hasCommit = true;
+            return true;
+        }
+
+        /// <summary>가장 가까운 장애물 점에 수직(접선) 방향으로 이동 + 거리 유지 보정</summary>
+        float BoundaryHeading()
+        {
+            var R = sensor.Ranges; var A = sensor.Angles; var H = sensor.Hit;
+            int k = -1;
+            float dMin = float.PositiveInfinity;
+            for (int i = 0; i < R.Length; i++)
+                if (H[i] && R[i] < dMin) { dMin = R[i]; k = i; }
+            if (k < 0) return 0f;
+            float correction = Mathf.Clamp(followGain * (followDistance - dMin), -Mathf.PI / 3f, Mathf.PI / 3f);
+            return A[k] + followSide * (Mathf.PI * 0.5f + correction);
+        }
+
+        /// <summary>d_followed 후보: 현재 감지된 장애물 경계점들 중 목표까지 최단거리</summary>
+        float MinBoundaryDistToGoal(Vector3 pos, Vector3 g)
+        {
+            var R = sensor.Ranges; var A = sensor.Angles; var H = sensor.Hit;
+            float best = float.PositiveInfinity;
+            for (int i = 0; i < R.Length; i++)
+            {
+                if (!H[i]) continue;
+                Vector3 p = pos + sensor.DirFromAngle(A[i]) * R[i];
+                float d = NavMath.Flat(g - p).magnitude;
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        /// <summary>d_reach: 로봇이 볼 수 있는 빈 공간(Free space) 중 목표에 가장 가까운 점까지의 거리</summary>
+        float ComputeDReach(Vector3 pos, Vector3 g, float da, float dl)
+        {
+            if (GoalPathFree(da, dl) && dl <= sensor.maxRange) return 0f;
+            var R = sensor.Ranges; var A = sensor.Angles; var H = sensor.Hit;
+            Vector3 gf = NavMath.Flat(g - pos);
+            float best = float.PositiveInfinity;
+            for (int i = 0; i < R.Length; i++)
+            {
+                float len = H[i] ? R[i] - clearance : R[i];
+                if (len <= 0f) continue;
+                Vector3 dir = NavMath.Flat(sensor.DirFromAngle(A[i]));
+                float t = Mathf.Clamp(Vector3.Dot(gf, dir), 0f, len);   // 레이 선분 위 목표에 가장 가까운 점
+                float d = (gf - dir * t).magnitude;
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        void OnDrawGizmos()
+        {
+            if (!drawDebug || !Application.isPlaying || sensor == null || !HasGoal) return;
+            Vector3 o = transform.position + Vector3.up * 0.05f;
+            Gizmos.color = Color.cyan;
+            Gizmos.DrawLine(o, CurrentGoal);
+            Gizmos.color = State == NavState.BoundaryFollowing ? Color.magenta : Color.yellow;
+            Gizmos.DrawLine(o, o + sensor.DirFromAngle(LastHeadingCmd) * 1.5f);
+        }
+    }
+}

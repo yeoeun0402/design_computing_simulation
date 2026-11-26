@@ -1,0 +1,136 @@
+// ARI Unity Lab - ARIArmGesture: 도슨트 팔 동작 (운동학적, 물리 없음)
+//   Present(exhibit) : 관객을 바라보고 선 채 작품 쪽 팔을 옆으로 들어 작품을 소개 ("이 작품은…")
+//   PointAt(target)  : 팔을 뻗어 대상을 가리킴 (정면 ±maxSideAngle 안)
+//   Wave()           : 오른팔을 들어 인사 (집결·작별)
+//   Rest()           : 팔 내림
+//   어깨 링크(arm_*_1_link)를 "쉬는 팔 방향 → 원하는 방향" 으로 회전시킨다. 팔 방향은 어깨→손목 벡터로 자동 측정.
+using UnityEngine;
+
+namespace ARILab
+{
+    public class ARIArmGesture : MonoBehaviour
+    {
+        public enum Mode { Rest, Point, Present, Wave }
+
+        public string leftShoulder = "arm_left_1_link";
+        public string leftWrist = "arm_left_4_link";
+        public string rightShoulder = "arm_right_1_link";
+        public string rightWrist = "arm_right_4_link";
+        [Tooltip("팔 이동 시간상수 s")]
+        public float moveTime = 0.5f;
+        [Tooltip("Point: 정면 기준 최대 각도 deg")]
+        public float maxPointAngle = 80f;
+        [Tooltip("Present: 팔을 올리는 높이 각도 deg (0 = 수평)")]
+        public float presentElevation = 20f;
+        [Tooltip("Wave: 팔 각도 deg (앞쪽 위)")]
+        public float waveElevation = 60f;
+        public float waveAmplitude = 18f;
+        public float waveSpeed = 4f;
+
+        public Mode Current { get; private set; }
+        public bool Busy { get; private set; }
+
+        Transform target;
+        Arm left, right;
+
+        class Arm
+        {
+            public Transform shoulder, wrist;
+            public Quaternion init, goal;
+            public Vector3 restDirLocal;
+            public bool valid { get { return shoulder != null && wrist != null; } }
+        }
+
+        void Start()
+        {
+            left = Setup(leftShoulder, leftWrist);
+            right = Setup(rightShoulder, rightWrist);
+        }
+
+        Arm Setup(string sh, string wr)
+        {
+            var a = new Arm { shoulder = NavMath.FindDeep(transform, sh), wrist = NavMath.FindDeep(transform, wr) };
+            if (!a.valid) return a;
+            a.init = a.shoulder.localRotation;
+            Vector3 d = a.wrist.position - a.shoulder.position;
+            if (d.sqrMagnitude < 1e-6f) d = Vector3.down;
+            a.restDirLocal = a.shoulder.parent.InverseTransformDirection(d.normalized);
+            a.goal = a.init;
+            return a;
+        }
+
+        public void PointAt(Transform t) { target = t; Current = t != null ? Mode.Point : Mode.Rest; }
+        public void Present(Transform exhibit) { target = exhibit; Current = exhibit != null ? Mode.Present : Mode.Rest; }
+        public void Wave() { Current = Mode.Wave; }
+        public void Rest() { target = null; Current = Mode.Rest; }
+
+        void LateUpdate()
+        {
+            if (left == null || right == null) return;
+            Vector3 fwd = NavMath.Flat(transform.forward).normalized;
+            Vector3 rightDir = Vector3.Cross(Vector3.up, fwd);
+            Vector3 dirR = Vector3.zero, dirL = Vector3.zero;   // zero = 쉬기
+            switch (Current)
+            {
+                case Mode.Point:
+                    if (target != null)
+                    {
+                        Vector3 to = NavMath.Flat(target.position - transform.position);
+                        bool useRight = Vector3.Dot(rightDir, to) >= 0f;
+                        Vector3 d = Limit(fwd, to, maxPointAngle);
+                        d.y = 0.15f;   // 살짝 위로
+                        if (useRight) dirR = d; else dirL = d;
+                    }
+                    break;
+                case Mode.Present:
+                    if (target != null)
+                    {
+                        // 관객을 보고 선 상태: 작품이 있는 쪽 팔을 옆(약간 뒤)으로 들어 소개
+                        Vector3 to = NavMath.Flat(target.position - transform.position);
+                        bool useRight = Vector3.Dot(rightDir, to) >= 0f;
+                        Vector3 side = useRight ? rightDir : -rightDir;
+                        Vector3 d = Quaternion.AngleAxis(useRight ? 25f : -25f, Vector3.up) * side;   // 옆에서 25° 뒤쪽
+                        d = Quaternion.AngleAxis(-presentElevation, Vector3.Cross(Vector3.up, d)) * d;    // 위로 들기
+                        if (useRight) dirR = d; else dirL = d;
+                    }
+                    break;
+                case Mode.Wave:
+                    {
+                        Vector3 d = Quaternion.AngleAxis(-waveElevation, rightDir) * fwd;              // 앞쪽 위
+                        float osc = Mathf.Sin(Time.time * waveSpeed) * waveAmplitude;
+                        d = Quaternion.AngleAxis(osc, Vector3.up) * d;
+                        dirR = d;
+                    }
+                    break;
+            }
+            bool movingR = Aim(right, dirR), movingL = Aim(left, dirL);
+            Busy = Current != Mode.Rest || movingR || movingL;
+        }
+
+        static Vector3 Limit(Vector3 fwd, Vector3 to, float maxDeg)
+        {
+            if (to.sqrMagnitude < 1e-6f) return fwd;
+            float ang = Vector3.SignedAngle(fwd, to, Vector3.up);
+            if (Mathf.Abs(ang) <= maxDeg) return to.normalized;
+            return Quaternion.AngleAxis(Mathf.Sign(ang) * maxDeg, Vector3.up) * fwd;
+        }
+
+        /// <summary>팔을 월드 방향 dirWorld 로 (zero 면 쉬는 자세로) 보간. 아직 움직이는 중이면 true</summary>
+        bool Aim(Arm a, Vector3 dirWorld)
+        {
+            if (!a.valid) return false;
+            Quaternion want = a.init;
+            bool on = dirWorld.sqrMagnitude > 1e-6f;
+            if (on)
+            {
+                Vector3 dirLocal = a.shoulder.parent.InverseTransformDirection(dirWorld.normalized);
+                want = Quaternion.FromToRotation(a.restDirLocal, dirLocal) * a.init;
+            }
+            float k = 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(0.05f, moveTime));
+            a.goal = Quaternion.Slerp(a.goal, want, k);
+            bool moving = on || Quaternion.Angle(a.goal, a.init) > 0.5f;
+            if (moving) a.shoulder.localRotation = a.goal;
+            return moving && !on;
+        }
+    }
+}

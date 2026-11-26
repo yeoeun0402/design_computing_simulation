@@ -1,0 +1,126 @@
+ARI 도슨트 시뮬레이션 — 작업 정리 (2026-11-19)
+================================================================
+
+프로젝트: /home/yeoeun/Ari_project  (Unity 6000.6.7f1, URP, 씬 Assets/Scenes/ARI_Exhibition.unity)
+한 일: (1) 공유용 프로젝트 ZIP 만들기  (2) 시뮬레이션 과정별 영상·사진 촬영
+
+
+----------------------------------------------------------------
+1. 공유용 프로젝트 ZIP
+----------------------------------------------------------------
+파일: /home/yeoeun/Ari_project/Exports/Ari_project_20261119_source.zip  (40 MB, 압축 전 131 MB, 597개 항목)
+
+- 담은 것: Assets, Packages, ProjectSettings — 폴더 구조 그대로, OS 에서 직접 압축 (Unity 패키지 내보내기 아님)
+- Assets 안 .meta 파일 274개 모두 포함. .meta 없는 에셋 없음
+  (예외: Scripts/_Legacy~ 폴더 — 이름이 ~ 로 끝나는 폴더는 Unity 가 원래 무시하므로 정상)
+- 포함 확인: 씬, URDF·로봇 메시, ARI_Design(전시장 디자인·텍스처), ThirdParty, Resources,
+  StreamingAssets(작품 영상 exhibit_N.webm)
+- 제외: Library, Temp, Logs, obj
+- 씬 파일은 10:34 저장본 (그 뒤 변경 없음 확인)
+- 압축 무결성 검사(unzip -t) 통과
+- 주의: 이 ZIP 은 아래 2·3 의 코드 변경 "이전" 상태임. 터치스크린 버그 수정과 촬영 도구는 들어 있지 않음.
+
+
+----------------------------------------------------------------
+2. 촬영 결과
+----------------------------------------------------------------
+폴더: /home/yeoeun/Ari_project/Captures/Recordings_20261119/   (전체 737 MB)
+영상: MP4 (H.264), 1920x1080, 30 fps, 소리 없음 (시뮬레이션 음성은 자막으로만 나옴)
+화면 위쪽 = 장면 제목, 아래쪽 = 진행 단계·상태, 오른쪽 아래 = 로봇 가슴 터치스크린 화면
+
+[1_도슨트시나리오]  키 1 전체 사이클
+  docent_full_cycle.mp4            175 s (×4 배속)
+      충전 중 도크 → 출발 → 집결·맞이 → 작품 해설 → 배웅·설문 → 복귀 → 후진 도킹
+      (투어 중 돌진 긴급 정지 1회가 자연스럽게 발생함)
+  docent_full_cycle_사진1~5.png
+
+[2_예외상황]  키 2 ①~⑥ 각각
+  situation1_crowd_skip.mp4        12 s (×1.3)  작품 3 벽화 앞 13명 → 정면 카메라로 셈 → 건너뛰고 작품 4로
+  situation2_move_on_notice.mp4    10 s (×1.2)  해설 끝, 로봇 주위 11명 → 음성·화면·LED 로 길 요청 → 출발
+  situation3_rush_stop.mp4         38 s         관람객 2.6 m/s 돌진 → 접근 속도로 감지 → 미리 긴급 정지 (3회)
+  situation4_manual_avoid.mp4      15 s         관람객이 오가는 통로에서 수동 조종 (안전 보조 켬)
+                                                ※ 방향키 대신 촬영 코드가 자동 운전 (사람 운전 흉내)
+  situation5_low_battery.mp4       18 s         투어 이동 중 배터리 15 % → 정지, LED 주황, 배터리 안내 화면
+  situation6_emergency_stop.mp4    18 s         투어 이동 중 긴급 정지 버튼 → 즉시 정지, LED 빨강 깜빡임, 직원 호출 화면
+  각 영상마다 사진 1장 (*_사진1.png)
+  ※ ①② 는 로봇 판단이 빨라 영상이 짧음. ② 는 사람들이 1.5 s 만에 비켜서 안내 장면이 짧음.
+
+[3_사람시점]  키 3
+  visitor_pov_tour.mp4             290 s (×2 배속)
+      투어 참가자 1인칭: 집결 구역에서 아리를 맞이 → 따라 걸으며 작품 해설 관람 → 돌진 경고 → 배웅 → 아리 혼자 복귀
+      ※ 처음 12 s (로봇이 벽 뒤 Storage 에 있어 벽만 보이던 부분)는 잘라냄
+  visitor_pov_tour_사진1~3.png
+
+[4_센서]  센서별 영상 + 사진
+  화면 구성: 왼쪽 = 3D 화면(센서 시야·광선 표시), 오른쪽 = 센서가 실제로 본 것
+  sensor1_front_rgb_camera.mp4/.png    정면 RGB 카메라 (머리, 62°) — 로봇 시점 영상 + 사람·작품 인식 상자
+  sensor2_front_depth_camera.mp4/.png  정면 깊이 카메라 (D435i, 87°×58°, 아래 42.5°) — 깊이 영상, 센서 출력 64×16, 열별 2D 스캔
+  sensor3_rear_camera.mp4/.png         후면 카메라 (163°) — 뒤따르는 투어 참가자 인식 (화면은 가운데 130°만 그림)
+  sensor4_lidar.mp4/.png               2D LiDAR (높이 0.3 m, 360°, 최대 5 m, 10 Hz, 360 빔) — 광선 + 위에서 본 스캔
+  sensor5_scan_fusion.mp4/.png         스캔 융합 (깊이 카메라 + LiDAR → 360°) — 내비게이션 입력
+  sensor6_status_led.mp4               LED 6가지 상태 (로봇 둘레를 돌며 촬영)
+  sensor6_status_led_1~6_<상태>.png      충전(파랑)·대기·이동(초록)·도슨트(흰색)·주의(주황)·긴급(빨강)
+  sensor7_touchscreen_3d.mp4/.png      가슴 터치스크린 근접 (작품 2 해설 화면, 팔로 작품 가리킴)
+  sensor7_touchscreen_screens.mp4      터치스크린 화면만 1200x800, 58 s — 대기·집결·맞이·설정·이동·해설·질문·설문·주의·긴급
+  sensor7_touchscreen_page_*.png       위 영상의 화면 14장 (파일 이름 숫자 = 영상 시각 s)
+  ※ 음성(RobotVoice)은 소리를 내지 않고 자막만 내므로 따로 촬영하지 않음 (터치스크린 영상의 자막 바에 나옴)
+
+
+----------------------------------------------------------------
+3. 코드 변경 (Ari_project/Assets/Scripts)
+----------------------------------------------------------------
+[새 파일]
+  Runtime/Capture/CaptureDirector.Recordings.cs   기록 영상 촬영 목록(16개) + 센서 시각화(3D 선, 오른쪽 패널) + ④ 자동 운전
+  Runtime/Capture/FrameWriter.cs                   프레임 → ffmpeg 로 MP4(H.264) 저장 (ffmpeg 없으면 Unity 의 WebM)
+  Editor/ARICaptureLauncher.cs                     씬 열기 → Game 창 1920x1080 → Play → 자동 촬영 → (선택) 에디터 종료
+
+[수정]
+  Runtime/Capture/CaptureDirector.cs   partial 클래스로 바꿈, 저장 폴더·하위 폴더·영상 중 사진·FollowCamera 사용 옵션 추가,
+                                       화면 캡처 색 보정(Linear 색 공간에서 감마가 두 번 들어가 뿌옇던 문제)
+  Runtime/ARILabUtil.cs                InputCompat.VirtualHeld 추가 (촬영 코드가 방향키를 누른 것처럼 — ④ 자동 운전용, 평소엔 비어 있음)
+  Runtime/SimHUD.cs                    HideHint 추가 (촬영 중 "[H] 화면 정보 보이기" 안내 숨김)
+  Runtime/Touch/TouchUI.cs             ★ 버그 수정: 설정 창(보기·듣기 설정)에서 "완료"를 눌러도 창이 닫히지 않던 문제
+                                       원인: 닫을 때 BuildModal() 을 부르지 않아 이전 창이 남음 → 항상 부르도록 한 줄 수정
+                                       (실제 투어에서도 관람객이 설정을 열고 닫으면 똑같이 생기던 문제)
+
+기존 F8 촬영(발표자료 v3 용 slide02~13)은 그대로 동작. 변경 후 batchmode 컴파일 오류 없음.
+
+
+----------------------------------------------------------------
+4. 다시 촬영하는 법
+----------------------------------------------------------------
+- Unity 메뉴: ARI Lab → 촬영 → 기록 영상 자동 촬영 (전부)
+- 또는 Play 중 F9 (다시 F9 = 지금 장면 끝나고 멈춤)
+- 명령줄 (Unity 가 닫혀 있을 때, 특정 장면만):
+    ~/Unity/Hub/Editor/6000.6.7f1/Editor/Unity -projectPath ~/Ari_project \
+      -executeMethod ARILab.EditorTools.ARICaptureLauncher.Run \
+      -captureShots sensor3_rear_camera,sensor4_lidar -captureQuit
+  장면 이름: docent_full_cycle, situation1_crowd_skip ~ situation6_emergency_stop, visitor_pov_tour,
+            sensor1_front_rgb_camera ~ sensor5_scan_fusion, sensor6_status_led, sensor7_touchscreen_3d, sensor7_touchscreen_screens
+- 결과는 Captures/Recordings_<날짜>/ 에 저장 (같은 이름이면 덮어씀). 전체 촬영 약 30~40분.
+
+
+----------------------------------------------------------------
+5. 촬영 중 발견·수정한 문제
+----------------------------------------------------------------
+- 화면이 뿌옇게 찍힘 (감마 이중 적용) → 캡처 픽셀을 그대로 복사하도록 수정
+- 터치스크린 설정 창이 안 닫힘 → TouchUI.cs 수정 (위 3 참고)
+- 후면 카메라 영상이 천장·바닥만 보임: URDF 의 torso_back_camera_pose_frame 이 위로 크게 기울어 있음
+  (인식기 VisitorDetector 는 수평 방향만 써서 인식 자체는 정상) → 영상은 같은 수평 방향, 8° 아래를 보는 카메라로 그림
+- 긴급 LED 사진이 깜빡임 꺼진 순간에 찍힘 → 0.25 s 간격으로 더 찍어 켜진 사진만 남김
+- 사람 시점 영상 앞부분 12 s 가 벽만 보임 → 잘라냄
+
+
+----------------------------------------------------------------
+6. 확인이 필요한 점 (README·발표자료 vs 실제 씬 설정)
+----------------------------------------------------------------
+- LiDAR: README "−145°~+100°, 15 m (TG15 예시)" ↔ 씬 실제 값 360°, 최대 5 m, 높이 0.3 m
+- 후면 카메라: README 120° ↔ 씬 실제 값 163°
+- 영상 제목·패널 글은 씬의 실제 값 기준. 발표자료에 README 숫자를 썼다면 확인 필요.
+- (이전 HANDOFF.md 에 적힌 차이: 신청자 3~4명 ↔ 2~3명, 배터리 10 % ↔ 15 %, 돌진 LED 주황 ↔ 빨강 — 그대로)
+
+
+----------------------------------------------------------------
+7. 남은 일
+----------------------------------------------------------------
+- 공유용 ZIP 에 터치스크린 버그 수정을 넣을지 결정 (지금 ZIP 은 수정 전 상태)

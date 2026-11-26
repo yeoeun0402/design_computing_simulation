@@ -1,0 +1,138 @@
+// ARI Unity Lab - RandomWalker: 전시장 관람객(원기둥). 영역 안에서 무작위 지점을 골라 걷고, 잠시 멈춰 관람한다.
+// 로봇 입장에서는 "움직이는 장애물". 사람은 벽·다른 사람·로봇이 앞에 있으면 멈췄다가 다른 곳으로 방향을 바꾼다.
+// P 키: 모든 사람 일시정지 / 재개
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace ARILab
+{
+    public class RandomWalker : MonoBehaviour
+    {
+        public static readonly List<RandomWalker> All = new List<RandomWalker>();
+
+        [Header("걸어다닐 영역 (월드 x, z)")]
+        public Vector2 areaMin = new Vector2(27.5f, 1f);
+        public Vector2 areaMax = new Vector2(65.5f, 33f);
+
+        [Header("움직임 (튜닝)")]
+        [Tooltip("보행 속도 범위 m/s (목표점마다 이 범위에서 무작위)")]
+        public float minSpeed = 0.6f;
+        public float maxSpeed = 1.0f;
+        [Tooltip("목표점에 도착한 뒤 멈춰서 관람하는 시간 범위 s")]
+        public Vector2 pauseRange = new Vector2(1f, 5f);
+        [Tooltip("한 번에 걸어갈 거리 범위 m")]
+        public Vector2 legLength = new Vector2(3f, 15f);
+        public float turnSpeed = 240f;
+        [Tooltip("앞쪽 이 거리 안에 무언가(벽, 사람, 로봇)가 있으면 멈춤 m")]
+        public float lookAhead = 0.9f;
+        public float bodyRadius = 0.3f;
+        [Tooltip("로봇(ARI)에게 이보다 가까이 가지 않음 m (관람객 쪽 바운더리)")]
+        public float robotKeepDistance = 1.2f;
+        [Tooltip("막힌 채로 이 시간이 지나면 다른 목표점 선택 s")]
+        public float blockedRepath = 1.5f;
+        public int randomSeed = 0;
+
+        public bool paused;
+        public float CurrentSpeed { get; private set; }
+        public Vector3 Target { get { return target; } }
+
+        Vector3 target;
+        float speed, wait, blockedTimer;
+        System.Random rng;
+
+        void OnEnable() { All.Add(this); }
+        void OnDisable() { All.Remove(this); }
+
+        void Start()
+        {
+            // 시드: Inspector 값이 없으면 시작 위치와 형제 순서로 (GetInstanceID 는 Unity 6.5+ 에서 사용 불가)
+            int autoSeed = Mathf.RoundToInt(transform.position.x * 73f + transform.position.z * 131f) + transform.GetSiblingIndex() * 7919;
+            rng = new System.Random(randomSeed != 0 ? randomSeed : autoSeed);
+            target = transform.position;
+            wait = Range(0f, 2f);
+        }
+
+        float Range(float a, float b) { return a + (float)rng.NextDouble() * (b - a); }
+
+        Vector3 Eye { get { return new Vector3(transform.position.x, 0.9f, transform.position.z); } }
+
+        void PickTarget()
+        {
+            Vector3 from = Eye;
+            for (int i = 0; i < 40; i++)
+            {
+                float ang = Range(0f, 2f * Mathf.PI);
+                float len = Range(legLength.x, legLength.y);
+                Vector3 p = from + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * len;
+                if (p.x < areaMin.x || p.x > areaMax.x || p.z < areaMin.y || p.z > areaMax.y) continue;
+                // 직선으로 갈 수 있고(벽에 안 막힘) 도착점이 장애물 안이 아닐 것
+                if (Physics.SphereCast(from, bodyRadius + 0.1f, (p - from).normalized, out RaycastHit _, len, ~0, QueryTriggerInteraction.Ignore)) continue;
+                if (Physics.CheckSphere(p, bodyRadius + 0.3f, ~0, QueryTriggerInteraction.Ignore)) continue;
+                target = new Vector3(p.x, transform.position.y, p.z);
+                speed = Range(minSpeed, maxSpeed);
+                return;
+            }
+            target = transform.position; // 못 찾으면 제자리에서 잠시 대기
+            wait = 1f;
+        }
+
+        bool isFollower;
+        void Awake() { isFollower = GetComponent<TourFollower>() != null; }
+
+        void Update()
+        {
+            if (isFollower) return;   // 투어 그룹 관람객은 TourFollower 가 움직임
+            if (InputCompat.Down(KeyCode.P)) paused = !paused;
+            CurrentSpeed = 0f;
+            if (paused) return;
+            if (wait > 0f) { wait -= Time.deltaTime; return; }
+
+            Vector3 to = target - transform.position;
+            to.y = 0f;
+            float dist = to.magnitude;
+            if (dist < 0.2f)
+            {
+                wait = Range(pauseRange.x, pauseRange.y);
+                PickTarget();
+                return;
+            }
+
+            Quaternion look = Quaternion.LookRotation(to / dist, Vector3.up);
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, look, turnSpeed * Time.deltaTime);
+            if (Vector3.Angle(transform.forward, to) > 45f) return; // 먼저 몸을 돌림
+
+            // 로봇과의 거리 유지: 어느 로봇이든 앞쪽 robotKeepDistance 안에 있으면 멈춤
+            foreach (var rb in DiffDriveController.All)
+            {
+                if (rb == null) continue;
+                Vector3 toRobot = rb.transform.position - transform.position; toRobot.y = 0f;
+                if (toRobot.magnitude < robotKeepDistance && Vector3.Dot(transform.forward, toRobot) > 0f)
+                {
+                    blockedTimer += Time.deltaTime;
+                    if (blockedTimer > blockedRepath) { blockedTimer = 0f; PickTarget(); }
+                    return;
+                }
+            }
+            // 앞에 벽/사람/로봇(로봇은 Trigger 라 Collide 로 감지)이 있으면 멈춤
+            if (Physics.SphereCast(Eye, bodyRadius, transform.forward, out RaycastHit _, lookAhead, ~0, QueryTriggerInteraction.Collide))
+            {
+                blockedTimer += Time.deltaTime;
+                if (blockedTimer > blockedRepath) { blockedTimer = 0f; PickTarget(); }
+                return;
+            }
+            blockedTimer = 0f;
+
+            float step = Mathf.Min(speed * Time.deltaTime, dist);
+            transform.position += transform.forward * step;
+            CurrentSpeed = speed;
+        }
+
+        void OnDrawGizmosSelected()
+        {
+            if (!Application.isPlaying) return;
+            Gizmos.color = new Color(0.3f, 0.6f, 1f);
+            Gizmos.DrawLine(transform.position, target);
+            Gizmos.DrawWireSphere(target, 0.2f);
+        }
+    }
+}

@@ -1,0 +1,303 @@
+// ARI Unity Lab - DocentTour: 도슨트 로봇의 투어 동작.
+//   TourPath 의 정지점(Stop1~N, 각각 TourStop → Exhibit)을 순서대로 방문한다. 이동은 RouteNavigator 가 맡아
+//   가벽·관람객을 피하고, 속도는 관람객 보행 속도 수준(cruiseSpeed)을 넘지 않는다.
+//   정지점에 도착하면 (도슨트는 작품을 등지고 관객을 보며 설명한다)
+//     1) Turning  : 작품을 등지는 방향(approachDir)으로 돌아선다. 후면 카메라에 관람객이 보이면 그쪽으로
+//     2) Searching: 정면 카메라로 관람객을 찾아 가장 가까운 사람을 향한다 (안 보이면 둘러보며 최대 maxWaitForVisitors)
+//     3) Explaining: 작품 쪽 팔을 옆으로 들어(Present) 작품의 dwellTime 동안 설명
+//        (설명은 터치스크린 ScreenDisplay 에 글·수어로 표시, LED 는 Explaining 색)
+//     3) 다음 정지점으로 간다. 마지막 정지점이 끝나면 loop 가 아니면 OnTourFinished 를 알리고 멈춘다
+//   후면 카메라(rearDetector)가 연결되고 keepGroupTogether 가 켜져 있으면, 이동 중 뒤따르는 관람객이
+//   멀어졌을 때 감속·대기한다 (시나리오 S7).
+using System;
+using UnityEngine;
+
+namespace ARILab
+{
+    [RequireComponent(typeof(RouteNavigator))]
+    [RequireComponent(typeof(DiffDriveController))]
+    public class DocentTour : MonoBehaviour
+    {
+        public enum Phase { Moving, Turning, Searching, Explaining }
+
+        [Header("투어 경로")]
+        public Transform tourRoot;
+        public bool loop = false;
+
+        [Header("이동 (튜닝)")]
+        [Tooltip("이동 속도 m/s. 관람객 보행 속도(0.6~1.0)와 비슷하게")]
+        public float cruiseSpeed = 0.8f;
+        [Tooltip("정지점 도착 판정 거리 m")]
+        public float stopTolerance = 0.5f;
+        [Tooltip("정지점 1.5 m 근처까지 왔는데 사람 때문에 못 들어가면 이 시간 뒤 도착으로 간주 s")]
+        public float nearGiveUp = 4f;
+        [Tooltip("한 정지점까지 이 시간 안에 못 가면 건너뜀 s")]
+        public float legTimeout = 120f;
+
+        [Header("설명")]
+        [Tooltip("정지점에 작품(Exhibit)이 없을 때의 설명 시간 s")]
+        public float defaultDwellTime = 6f;
+        [Tooltip("설명 중 작품 쪽 팔을 들어 소개 (ARIArmGesture.Present)")]
+        public bool gestureWhileExplaining = true;
+        [Tooltip("관객 쪽으로 돌아설 때 각속도 rad/s")]
+        public float turnSpeed = 1.0f;
+
+        [Header("정면 카메라: 관람객 찾기")]
+        [Tooltip("비우면 관람객을 찾지 않고 바로 설명한다. 메뉴 2 가 연결함")]
+        public VisitorDetector frontDetector;
+        public bool waitForVisitors = true;
+        [Tooltip("이 거리(m) 안에 보이는 관람객이 있어야 설명 시작")]
+        public float visitorRange = 6f;
+        [Tooltip("관람객이 안 보일 때 기다리는 최대 시간 s")]
+        public float maxWaitForVisitors = 6f;
+        [Tooltip("기다리는 동안 관객 방향 기준 좌우로 살피는 각도 deg (제자리 회전 대신 고개 돌리듯)")]
+        public float searchSweepDeg = 50f;
+        public float searchTurnSpeed = 0.5f;
+
+        [Header("후면 카메라: 뒤따르는 그룹 (S7)")]
+        public VisitorDetector rearDetector;
+        [Tooltip("켜면 뒤에 보이는 관람객이 멀어질 때 감속·대기한다 (관람객이 무작위로 걷는 기본 씬에서는 끄는 것을 권장)")]
+        public bool keepGroupTogether = false;
+        [Tooltip("맨 뒤 관람객이 이 거리(m) 이상이면 감속")]
+        public float slowDownDistance = 4f;
+        [Tooltip("이 거리(m) 이상이면 정지하고 기다림")]
+        public float waitDistance = 6f;
+        [Tooltip("이 거리(m) 안으로 들어오면 다시 출발")]
+        public float resumeDistance = 3f;
+
+        public int CurrentStop { get; private set; }
+        public Phase CurrentPhase { get; private set; }
+        public bool Explaining { get { return CurrentPhase == Phase.Explaining; } }
+        public float DwellRemaining { get; private set; }
+        public float SearchRemaining { get; private set; }
+        public int VisitorsSeen { get; private set; }
+        public bool WaitingForGroup { get; private set; }
+        public float GroupDistance { get; private set; }
+        public int StopCount { get { return tourRoot != null ? tourRoot.childCount : 0; } }
+        public Exhibit CurrentExhibit { get; private set; }
+        /// <summary>마지막 정지점 설명이 끝났을 때 (loop = false)</summary>
+        public event Action OnTourFinished;
+
+        RouteNavigator nav;
+        DiffDriveController drive;
+        ARIArmGesture gesture;
+        StatusLed led;
+        ScreenDisplay screen;
+        float nearTimer, legTimer, unreachableTimer, searchTimer;
+        int searchDir = 1;
+
+        void Awake()
+        {
+            nav = GetComponent<RouteNavigator>();
+            drive = GetComponent<DiffDriveController>();
+            gesture = GetComponent<ARIArmGesture>();
+            led = GetComponent<StatusLed>();
+            screen = GetComponent<ScreenDisplay>();
+        }
+
+        void OnEnable()
+        {
+            nav.goalTolerance = stopTolerance;
+            nav.goalToleranceExit = stopTolerance * 3f;
+            nav.maxLinearSpeed = cruiseSpeed;
+            GoTo(CurrentStop);
+        }
+
+        void OnDisable()
+        {
+            if (nav != null) nav.enabled = false;
+            if (gesture != null) gesture.Rest();
+            CurrentPhase = Phase.Moving;
+        }
+
+        /// <summary>투어를 처음부터 다시 시작</summary>
+        public void Restart()
+        {
+            CurrentStop = 0;
+            if (enabled) GoTo(0);
+        }
+
+        void GoTo(int i)
+        {
+            if (tourRoot == null || tourRoot.childCount == 0) return;
+            CurrentStop = Mathf.Clamp(i, 0, tourRoot.childCount - 1);
+            Transform stop = tourRoot.GetChild(CurrentStop);
+            var ts = stop.GetComponent<TourStop>();
+            CurrentExhibit = ts != null ? ts.exhibit : null;
+            nav.SetGoal(stop);
+            nav.faceWhenArrived = null;   // 작품을 보는 정렬은 생략 — 도착 즉시 관객 쪽으로 한 번만 돈다 (Turning)
+            nav.enabled = true;
+            CurrentPhase = Phase.Moving;
+            WaitingForGroup = false;
+            nearTimer = legTimer = unreachableTimer = 0f;
+            if (gesture != null) gesture.Rest();
+            if (led != null) led.Set(StatusLed.State.Moving);
+            if (screen != null) screen.Show("이동 중", (CurrentExhibit != null ? CurrentExhibit.title : stop.name) + " 으로 이동합니다. 제 뒤를 따라오세요.");
+            Debug.Log("[Docent] 다음 작품으로 이동: " + stop.name + " (" + (CurrentStop + 1) + "/" + tourRoot.childCount + ")");
+        }
+
+        void Next()
+        {
+            int n = tourRoot.childCount;
+            int next = CurrentStop + 1;
+            if (next >= n)
+            {
+                if (!loop)
+                {
+                    Debug.Log("[Docent] 투어 종료");
+                    enabled = false;
+                    if (OnTourFinished != null) OnTourFinished();
+                    return;
+                }
+                next = 0;
+            }
+            GoTo(next);
+        }
+
+        Vector3 audienceDir;
+
+        void StartTurning()
+        {
+            CurrentPhase = Phase.Turning;
+            nav.enabled = false;
+            drive.SetCommand(0f, 0f);
+            // 작품을 등지는 방향. 후면 카메라에 관람객이 보이면 그쪽
+            audienceDir = CurrentExhibit != null ? NavMath.Flat(CurrentExhibit.approachDir).normalized : -NavMath.Flat(transform.forward).normalized;
+            VisitorDetector.Seen s;
+            if (rearDetector != null && rearDetector.Nearest(out s) && s.target != null)
+                audienceDir = NavMath.Flat(s.target.position - transform.position).normalized;
+            if (led != null) led.Set(StatusLed.State.Waiting);
+            Debug.Log("[Docent] 도착. 관객 쪽으로 돌아섬");
+        }
+
+        void StartSearching()
+        {
+            CurrentPhase = Phase.Searching;
+            nav.enabled = false;
+            searchTimer = 0f;
+            searchDir = UnityEngine.Random.value < 0.5f ? 1 : -1;
+            if (led != null) led.Set(StatusLed.State.Waiting);
+            if (screen != null) screen.Show("잠시만요", "관람객 여러분, 이쪽으로 모여 주세요.");
+            Debug.Log("[Docent] 도착. 정면 카메라로 관람객을 찾는 중");
+        }
+
+        void StartExplaining(string why)
+        {
+            CurrentPhase = Phase.Explaining;
+            nav.enabled = false;
+            drive.SetCommand(0f, 0f);
+            DwellRemaining = CurrentExhibit != null ? CurrentExhibit.dwellTime : defaultDwellTime;
+            if (gestureWhileExplaining && gesture != null && CurrentExhibit != null) gesture.Present(CurrentExhibit.transform);
+            if (led != null) led.Set(StatusLed.State.Explaining);
+            if (screen != null)
+            {
+                string title = CurrentExhibit != null ? CurrentExhibit.title : tourRoot.GetChild(CurrentStop).name;
+                string body = CurrentExhibit != null && !string.IsNullOrEmpty(CurrentExhibit.description) ? CurrentExhibit.description : "작품 설명";
+                screen.Show(title, body, "질문하기", true);
+            }
+            Debug.Log("[Docent] 작품 설명 중: " + (CurrentExhibit != null ? CurrentExhibit.title + " (" + CurrentExhibit.ViewingLabel + ")" : tourRoot.GetChild(CurrentStop).name)
+                      + " — " + why + ", " + DwellRemaining.ToString("F0") + " s");
+        }
+
+        void Update()
+        {
+            if (tourRoot == null || tourRoot.childCount == 0) return;
+            float dt = Time.deltaTime;
+            VisitorsSeen = frontDetector != null ? frontDetector.VisibleCount : 0;
+
+            switch (CurrentPhase)
+            {
+                case Phase.Explaining:
+                    drive.SetCommand(0f, 0f);
+                    DwellRemaining -= dt;
+                    if (screen != null && screen.ButtonPressedThisFrame) DwellRemaining += 5f;   // "질문하기": 5초 연장
+                    if (DwellRemaining <= 0f) Next();
+                    return;
+
+                case Phase.Turning:
+                    {
+                        float e = NavMath.RelativeAngle(transform, transform.position + audienceDir);
+                        if (Mathf.Abs(e) < 0.1f)
+                        {
+                            drive.SetCommand(0f, 0f);
+                            if (frontDetector != null && waitForVisitors) StartSearching(); else StartExplaining("도착");
+                        }
+                        else drive.SetCommand(0f, Mathf.Clamp(2f * e, -turnSpeed, turnSpeed));
+                        return;
+                    }
+
+                case Phase.Searching:
+                    {
+                        searchTimer += dt;
+                        SearchRemaining = Mathf.Max(0f, maxWaitForVisitors - searchTimer);
+                        VisitorDetector.Seen s;
+                        if (frontDetector != null && frontDetector.Nearest(out s) && s.distance <= visitorRange)
+                        {
+                            float w = Mathf.Clamp(2f * s.bearingRad, -1.0f, 1.0f);
+                            drive.SetCommand(0f, w);
+                            if (Mathf.Abs(s.bearingRad) < 0.15f) StartExplaining("관람객 " + frontDetector.VisibleCount + "명 확인");
+                        }
+                        else if (searchTimer > maxWaitForVisitors) StartExplaining("관람객 없음, 그냥 진행");
+                        else
+                        {
+                            // 관객 방향을 중심으로 ±searchSweepDeg 만 좌우로 살핀다 (빙글빙글 돌지 않음)
+                            float sweep = Mathf.Sin(searchTimer * 1.2f) * searchSweepDeg * Mathf.Deg2Rad;
+                            Vector3 want = Quaternion.AngleAxis(-sweep * Mathf.Rad2Deg, Vector3.up) * audienceDir;
+                            float e2 = NavMath.RelativeAngle(transform, transform.position + want);
+                            drive.SetCommand(0f, Mathf.Clamp(2f * e2, -searchTurnSpeed, searchTurnSpeed));
+                        }
+                        return;
+                    }
+            }
+
+            // ---- Phase.Moving ----
+            float speed = cruiseSpeed;
+            if (keepGroupTogether && rearDetector != null)
+            {
+                float far = 0f;
+                foreach (var v in rearDetector.Visible) if (v.distance > far) far = v.distance;
+                GroupDistance = far;
+                if (WaitingForGroup) { if (far > 0f && far < resumeDistance) WaitingForGroup = false; }
+                else if (far >= waitDistance) WaitingForGroup = true;
+                if (WaitingForGroup) speed = 0f;
+                else if (far >= slowDownDistance) speed = cruiseSpeed * 0.5f;
+                if (WaitingForGroup && screen != null && screen.Title != "이쪽입니다") screen.Show("이쪽입니다", "뒤에 계신 분들, 이쪽으로 와 주세요.");
+            }
+            nav.maxLinearSpeed = speed;
+
+            legTimer += dt;
+            float dStop = NavMath.Flat(tourRoot.GetChild(CurrentStop).position - transform.position).magnitude;
+            bool arrived = nav.State == RouteNavigator.NavState.AtGoal && dStop < nav.goalToleranceExit;
+            if (nav.State == RouteNavigator.NavState.Emergency) { legTimer -= dt; return; }   // 긴급 정지 중에는 시간 안 셈
+            if (!arrived && dStop < 1.5f)
+            {
+                nearTimer += dt;
+                if (nearTimer > nearGiveUp) arrived = true;   // 작품 앞에 사람이 서 있는 경우: 비켜 선 자리에서 설명
+            }
+            if (nav.State == RouteNavigator.NavState.Unreachable) unreachableTimer += dt;
+            if (led != null && nav.State == RouteNavigator.NavState.Avoiding && led.Current == StatusLed.State.Moving) led.Set(StatusLed.State.Warning);
+            else if (led != null && nav.State == RouteNavigator.NavState.Following && led.Current == StatusLed.State.Warning) led.Set(StatusLed.State.Moving);
+
+            if (arrived) StartTurning();
+            else if (legTimer > legTimeout || unreachableTimer > 3f)
+            {
+                Debug.LogWarning("[Docent] " + tourRoot.GetChild(CurrentStop).name + " 에 가지 못해 건너뜀");
+                Next();
+            }
+        }
+
+        void OnDrawGizmos()
+        {
+            if (tourRoot == null || tourRoot.childCount == 0) return;
+            int n = tourRoot.childCount;
+            for (int i = 0; i < n; i++)
+            {
+                Transform s = tourRoot.GetChild(i);
+                Gizmos.color = Application.isPlaying && i == CurrentStop ? Color.green : new Color(0.6f, 0.2f, 0.8f);
+                Gizmos.DrawWireSphere(s.position + Vector3.up * 0.05f, 0.35f);
+                if (s.childCount > 0) Gizmos.DrawLine(s.position + Vector3.up * 0.05f, s.GetChild(0).position + Vector3.up * 0.05f);
+                if (i < n - 1 || loop) Gizmos.DrawLine(s.position + Vector3.up * 0.05f, tourRoot.GetChild((i + 1) % n).position + Vector3.up * 0.05f);
+            }
+        }
+    }
+}

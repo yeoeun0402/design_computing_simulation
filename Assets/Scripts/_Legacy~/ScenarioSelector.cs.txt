@@ -1,0 +1,220 @@
+// ARI Unity Lab - ScenarioSelector (씬에 하나): 숫자키로 상황 시나리오를 고르고 로봇 2대를 배차한다.
+//   ARI Lab 메뉴는 환경 설정만, Play 중 "어떤 상황을 돌릴지" 는 여기서 정한다.
+//   운영 설정: 로봇 2대가 Robot Station 에서 충전 대기. 30분(tourInterval)마다 배터리가 가장 많은 로봇이
+//   집결 지점으로 나가 도슨트 한 회차를 돌고 돌아와 도킹한다. (상시 배회 로봇은 아직 없음)
+//
+//   0 : 정지              모든 로봇 자동 동작 끔 (WASD 수동)
+//   1 : 전체 사이클 1회     충전 중 → 집결 지점 → 투어 → 출구 작별 → 복귀·도킹 (배터리 많은 로봇 1대)
+//   2 : 시간표 모드 토글    tourInterval 마다 자동 배차 (HUD 에 다음 출발까지 카운트다운)
+//   3 : 작품 3 혼잡        관람객 4명을 Stop3 앞에 세워 두고 1 실행
+//   4 : 배터리 부족        출발 로봇 배터리를 기준 근처로 낮추고 1 실행 → 투어 중 중단·복귀
+//   5 : 관람객 없음        관람객을 멀리 치우고 1 실행 → 집결 지점에서 gatherTimeout 뒤 복귀
+//   6 : 긴급 정지 토글      운행 중인 로봇 비상 정지 / 해제
+//   7 : 관람객 조종 모드 토글 방향키로 관람객 1명을 직접 움직여 로봇 반응 관찰 (카메라가 관람객을 따라감)
+//   새 상황 추가: Scenario enum → Start...() → Update 키 매핑 한 줄.
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace ARILab
+{
+    public class ScenarioSelector : MonoBehaviour
+    {
+        public enum Scenario { Idle, FullCycle, Timetable, CrowdedExhibit3, LowBattery, NoVisitors }
+
+        [Header("로봇 (메뉴 2 가 연결)")]
+        public List<RobotController> robots = new List<RobotController>();
+        [Tooltip("관람객 조종 모드에서 움직일 관람객 (메뉴 4 가 만든 Visitor_Player)")]
+        public VisitorController playerVisitor;
+        public FollowCamera followCamera;
+
+        [Header("투어 그룹 (1·2·3·4 에서 로봇을 따라다니는 관람객)")]
+        [Tooltip("출발할 때 집결 지점에 만들 그룹 인원")]
+        public int groupSize = 2;
+
+        [Header("시간표")]
+        [Tooltip("배차 간격 s (운영 설계는 1800 = 30분. 시연용으로 짧게)")]
+        public float tourInterval = 300f;
+        public float gatherTimeoutForTest = 30f;
+
+        public Scenario Current { get; private set; }
+        public bool TimetableOn { get; private set; }
+        public float NextDepartureIn { get; private set; }
+        public bool VisitorControl { get; private set; }
+        public RobotController Active { get; private set; }
+
+        readonly List<TourFollower> group = new List<TourFollower>();
+        RobotController groupLeader;
+
+        void SpawnGroup(RobotController r)
+        {
+            ClearGroup();
+            if (groupSize <= 0 || r.gatherPoint == null) return;
+            Vector3 g = NavMath.Flat(r.gatherPoint.position);
+            Vector3 f = NavMath.Flat(r.gatherPoint.forward).normalized;      // 집결 지점이 바라보는 쪽(관람객이 오는 쪽)
+            Vector3 side = Vector3.Cross(Vector3.up, f);
+            var colors = new[] { new Color(0.95f, 0.75f, 0.2f), new Color(0.3f, 0.75f, 0.95f), new Color(0.8f, 0.4f, 0.8f), new Color(0.4f, 0.8f, 0.4f) };
+            for (int i = 0; i < groupSize; i++)
+            {
+                float sideOff = (i % 2 == 0 ? 1f : -1f) * 0.7f * (1 + i / 2);
+                Vector3 pos = g + f * 2.5f + side * sideOff;
+                group.Add(TourFollower.Spawn("TourVisitor_" + (i + 1), pos, colors[i % colors.Length], r.transform, sideOff));
+            }
+            groupLeader = r;
+            Debug.Log("[Scenario] 투어 그룹 " + groupSize + "명 생성 (집결 지점)");
+        }
+
+        void ClearGroup()
+        {
+            foreach (var t in group) if (t != null) Destroy(t.gameObject);
+            group.Clear();
+            groupLeader = null;
+        }
+
+        /// <summary>로봇 1대 배차 (+ 투어 그룹)</summary>
+        void Dispatch(RobotController r, bool withGroup)
+        {
+            Active = r;
+            if (followCamera != null && !VisitorControl) followCamera.target = r.transform;
+            if (r.StartTour() && withGroup) SpawnGroup(r);
+        }
+
+        void Start()
+        {
+            foreach (var r in robots) if (r != null) r.gatherTimeout = gatherTimeoutForTest;
+            Active = robots.Count > 0 ? robots[0] : null;
+            NextDepartureIn = tourInterval;
+            if (followCamera != null && Active != null) followCamera.target = Active.transform;
+        }
+
+        void Update()
+        {
+            if (InputCompat.Down(KeyCode.Alpha0)) StopAll();
+            if (InputCompat.Down(KeyCode.Alpha1)) StartFullCycle();
+            if (InputCompat.Down(KeyCode.Alpha2)) ToggleTimetable();
+            if (InputCompat.Down(KeyCode.Alpha3)) StartCrowdedExhibit3();
+            if (InputCompat.Down(KeyCode.Alpha4)) StartLowBattery();
+            if (InputCompat.Down(KeyCode.Alpha5)) StartNoVisitors();
+            if (InputCompat.Down(KeyCode.Alpha6)) ToggleEmergency();
+            if (InputCompat.Down(KeyCode.Alpha7)) ToggleVisitorControl();
+
+            // 운행 중인 로봇을 활성 로봇으로 (카메라·HUD)
+            RobotController busy = null;
+            foreach (var r in robots) if (r != null && r.Busy) { busy = r; break; }
+            if (busy != null && busy != Active) { Active = busy; if (followCamera != null && !VisitorControl) followCamera.target = Active.transform; }
+
+            // 투어 그룹: 투어가 시작되면 따라가고, 로봇이 복귀를 시작하면 흩어짐(제거)
+            if (groupLeader != null)
+            {
+                var st = groupLeader.CurrentStage;
+                bool follow = st == RobotController.Stage.Touring || st == RobotController.Stage.Farewell || st == RobotController.Stage.Emergency;
+                foreach (var t in group) if (t != null) t.following = follow;
+                if (st == RobotController.Stage.Returning || st == RobotController.Stage.Docked || st == RobotController.Stage.Idle) ClearGroup();
+            }
+
+            if (TimetableOn)
+            {
+                NextDepartureIn -= Time.deltaTime;
+                if (NextDepartureIn <= 0f)
+                {
+                    NextDepartureIn = tourInterval;
+                    var r = PickRobot();
+                    if (r != null) Dispatch(r, true); else Debug.LogWarning("[Scenario] 시간표: 출발 가능한 로봇이 없음");
+                }
+            }
+        }
+
+        RobotController PickRobot()
+        {
+            RobotController best = null;
+            foreach (var r in robots) if (r != null && r.CanDepart && (best == null || r.battery > best.battery)) best = r;
+            return best;
+        }
+
+        // ------------------------------------------------------------ 시나리오
+        public void StopAll()
+        {
+            Current = Scenario.Idle; TimetableOn = false;
+            ClearGroup();
+            foreach (var r in robots) if (r != null) r.StopAll();
+            Debug.Log("[Scenario] 0 정지");
+        }
+
+        public void StartFullCycle()
+        {
+            Current = Scenario.FullCycle;
+            var r = PickRobot();
+            if (r == null) { Debug.LogWarning("[Scenario] 출발 가능한 로봇이 없음 (도킹 상태 + 배터리 " + (robots.Count > 0 ? robots[0].departThreshold : 30f) + " % 이상)"); return; }
+            Debug.Log("[Scenario] 1 전체 사이클: " + r.robotName + " 출발 (배터리 " + r.battery.ToString("F0") + " %)");
+            Dispatch(r, true);
+        }
+
+        public void ToggleTimetable()
+        {
+            TimetableOn = !TimetableOn;
+            Current = TimetableOn ? Scenario.Timetable : Scenario.Idle;
+            if (TimetableOn) NextDepartureIn = Mathf.Min(NextDepartureIn, 5f);   // 켜면 5초 뒤 첫 배차
+            Debug.Log("[Scenario] 2 시간표 모드 " + (TimetableOn ? "ON (" + tourInterval + " s 간격)" : "OFF"));
+        }
+
+        public void StartCrowdedExhibit3()
+        {
+            var r = PickRobot();
+            if (r == null) return;
+            Current = Scenario.CrowdedExhibit3;
+            if (r.docent.tourRoot != null && r.docent.tourRoot.childCount >= 3)
+            {
+                Vector3 c = r.docent.tourRoot.GetChild(2).position;
+                int k = 0;
+                foreach (var w in RandomWalker.All)
+                {
+                    if (k >= 4) break;
+                    if (playerVisitor != null && w.gameObject == playerVisitor.gameObject) continue;
+                    float a = k * Mathf.PI * 0.5f + 0.4f;
+                    w.transform.position = new Vector3(c.x + Mathf.Cos(a) * 1.0f, w.transform.position.y, c.z + Mathf.Sin(a) * 1.0f);
+                    w.paused = true;
+                    k++;
+                }
+            }
+            Debug.Log("[Scenario] 3 작품 3 혼잡 — 관람객 4명이 Stop3 앞에 서 있음 (P 로 다시 걷게)");
+            Dispatch(r, true);
+        }
+
+        public void StartLowBattery()
+        {
+            var r = PickRobot();
+            if (r == null) return;
+            Current = Scenario.LowBattery;
+            r.battery = r.departThreshold + 1f;
+            Debug.Log("[Scenario] 4 배터리 부족 — " + r.robotName + " 배터리 " + r.battery.ToString("F0") + " % 로 출발, 투어 중 " + r.lowBatteryThreshold + " % 아래면 복귀");
+            Dispatch(r, true);
+        }
+
+        public void StartNoVisitors()
+        {
+            var r = PickRobot();
+            if (r == null) return;
+            Current = Scenario.NoVisitors;
+            foreach (var w in RandomWalker.All) if (playerVisitor == null || w.gameObject != playerVisitor.gameObject) { w.transform.position += Vector3.forward * 60f; w.paused = true; }
+            Debug.Log("[Scenario] 5 관람객 없음 — 집결 지점에서 " + r.gatherTimeout + " s 기다린 뒤 복귀");
+            Dispatch(r, false);
+        }
+
+        public void ToggleEmergency()
+        {
+            if (Active == null) return;
+            bool on = Active.CurrentStage != RobotController.Stage.Emergency;
+            Active.EmergencyStop(on);
+            Debug.Log("[Scenario] 6 긴급 정지 " + (on ? "ON" : "OFF"));
+        }
+
+        public void ToggleVisitorControl()
+        {
+            if (playerVisitor == null) { Debug.LogWarning("[Scenario] Visitor_Player 가 없습니다. 메뉴 4 를 실행하세요."); return; }
+            VisitorControl = !VisitorControl;
+            playerVisitor.SetControlled(VisitorControl);
+            foreach (var r in robots) if (r != null && r.drive != null) r.drive.useArrowKeys = !VisitorControl;   // 방향키는 관람객이 씀
+            if (followCamera != null) followCamera.target = VisitorControl ? playerVisitor.transform : (Active != null ? Active.transform : null);
+            Debug.Log("[Scenario] 7 관람객 조종 모드 " + (VisitorControl ? "ON — 방향키로 관람객 이동, WASD 는 로봇" : "OFF"));
+        }
+    }
+}
