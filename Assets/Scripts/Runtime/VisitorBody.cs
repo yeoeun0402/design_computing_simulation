@@ -47,6 +47,12 @@ namespace ARILab
         [Tooltip("손목 본에서 손가락 끝까지 대략 거리 m (손목을 화면 앞 이만큼에 둠)")]
         public float fingerLength = 0.09f;
 
+        [Tooltip("손이 화면에 안 닿으면 상체를 앞으로 숙이는 최대 각도 deg (DCS 2026-11-30)")]
+        public float maxLean = 30f;
+
+        /// <summary>손가락 끝 목표와 실제 손목 위치 사이 남은 거리 m (0 에 가까우면 화면에 닿음). 손을 뻗지 않으면 -1</summary>
+        public float ReachGap { get; private set; } = -1f;
+
         public bool HasBadge { get { return badge != null; } }
         public bool HasVest { get { return vest != null; } }
         public bool Reaching { get { return reachOn; } }
@@ -111,9 +117,9 @@ namespace ARILab
             Vector3 rgt = Vector3.Cross(Vector3.up, f);
             // 가슴 앞: Spine2 본 높이 근처, 몸 앞으로 (몸통 두께 ≈ 키의 7 %). 왼쪽 가슴이면 몸 왼쪽으로 옮기고 그만큼 몸 쪽으로 조금 들임
             Vector3 chest = spine != null ? spine.position : transform.position + Vector3.up * height * 0.72f;
-            float side = badgeOnLeftChest ? -height * 0.05f : 0f;
+            float side = badgeOnLeftChest ? -height * 0.045f : 0f;
             float depth = height * 0.075f + 0.008f - (badgeOnLeftChest ? height * 0.006f : 0f);
-            Vector3 pos = NavMath.Flat(transform.position) + Vector3.up * (chest.y - height * 0.02f) + f * depth + rgt * side;
+            Vector3 pos = NavMath.Flat(transform.position) + Vector3.up * (chest.y + (vest == null ? height * 0.02f : -height * 0.02f)) + f * depth + rgt * side;
             Quaternion rot = Quaternion.LookRotation(-f, Vector3.up);   // +Z 가 몸 쪽 = 인쇄면은 바깥에서 보임
             if (vest != null)
             {
@@ -125,13 +131,14 @@ namespace ARILab
                 Vector3 nrm = transform.TransformDirection(new Vector3(Mathf.Sin(ang * Mathf.Deg2Rad), 0f, Mathf.Cos(ang * Mathf.Deg2Rad)));
                 rot = Quaternion.LookRotation(-nrm, Vector3.up);
             }
+            else if (SnapBadgeToTorso(transform.InverseTransformPoint(pos).y, side, D, 0.0035f, ref pos, ref rot)) { }   // DCS: 실제 가슴 표면에 붙임
             else if (badgeOnLeftChest) rot = Quaternion.AngleAxis(-8f, Vector3.up) * rot;   // 가슴 곡면을 따라 살짝 바깥으로
 
             badge = new GameObject("TourBadge");
             badge.transform.SetPositionAndRotation(pos, rot);
 
             // 캔뱃지: 은색 금속 테두리(옆면) → 광택 인쇄면(배지 색) → 흰 링 → 안쪽 원 → 아래 흰 리본
-            const float T = 0.007f;   // 배지 두께
+            const float T = 0.007f;   // 배지 두께 (SnapBadgeToTorso 의 halfT 0.0035 와 맞춤)
             var metal = ARIMaterials.Lit(new Color(0.8f, 0.81f, 0.83f), 0.85f, 0.9f);
             var face = GlossyPrint(badgeColor);
             var white = GlossyPrint(new Color(0.97f, 0.97f, 0.95f));
@@ -153,6 +160,83 @@ namespace ARILab
 
             // 몸과 함께 움직이게 가슴 본(없으면 몸)에 붙임
             badge.transform.SetParent(spine != null ? spine : transform, true);
+        }
+
+        /// <summary>
+        /// DCS 2026-11-30: 배지를 지금 자세의 실제 가슴 표면에 붙임 (예전엔 키 비율로 앞 거리를 어림해서 가슴에서 떠 보였음).
+        /// 몸통 정점(TorsoPoints, 몸 루트 기준) 중 높이 yLocal · 옆 x 근처에서 가장 앞쪽 = 표면, 주변 앞쪽 거리의 기울기 = 표면 방향.
+        /// 배지 뒷면(두께의 반 halfT)이 표면에 닿게 둠. 정점이 모자라면 false (예전 방식 사용)
+        /// </summary>
+        bool SnapBadgeToTorso(float yLocal, float x, float diameter, float halfT, ref Vector3 pos, ref Quaternion rot)
+        {
+            var pts = TorsoPoints(true, true);   // 관절 구(검은 공) · 어깨에 붙은 가슴판 윗부분도 보이는 표면이므로 포함
+            if (pts.Count < 80) { WarnSnap("몸통 정점 " + pts.Count + "개"); return false; }
+            const float r = 0.022f, d = 0.03f;
+            // DCS 2026-12-01: 옆 위치는 지금 자세의 몸통 가운데 기준 (걷다가 멈춘 자세처럼 가슴이 몸 루트에서 비켜 있어도 가슴판 위에 오게)
+            //   앞뒤도 마찬가지: 걷는 자세에서 가슴이 몸 루트보다 10 cm 넘게 뒤에 있을 수 있음 → "앞쪽" 기준을 루트(z 0) 대신 그때 몸통 가운데로
+            {
+                float xmin = float.MaxValue, xmax = float.MinValue, zmin = float.MaxValue, zmax = float.MinValue;
+                for (int i = 0; i < pts.Count; i++)
+                {
+                    var p = pts[i]; if (Mathf.Abs(p.y - yLocal) > 0.06f) continue;
+                    if (p.x < xmin) xmin = p.x; if (p.x > xmax) xmax = p.x; if (p.z < zmin) zmin = p.z; if (p.z > zmax) zmax = p.z;
+                }
+                if (xmax > xmin) x += (xmin + xmax) * 0.5f;
+                frontFloor = zmax > zmin ? (zmin + zmax) * 0.5f : 0f;
+            }
+            // 높이 고르기: 배지 위 · 가운데 · 아래가 모두 가슴판 위에 오는 곳 (가슴판 아래 틈에 걸쳐 뜨지 않게).
+            //   세 점 중 가장 뒤로 들어간 앞쪽 거리가 클수록 좋음, 처음 높이에서 멀면 조금 감점
+            float bestY = yLocal, bestScore = float.NegativeInfinity, h2 = diameter * 0.42f;
+            for (float y = yLocal - 0.01f; y <= yLocal + 0.14f; y += 0.005f)
+            {
+                float a = FrontZ(pts, x, y - h2, 0.015f), m = FrontZ(pts, x, y, 0.015f), b = FrontZ(pts, x, y + h2, 0.015f);
+                if (float.IsNegativeInfinity(a) || float.IsNegativeInfinity(m) || float.IsNegativeInfinity(b)) continue;
+                // 위아래 앞쪽 거리 차이(곡면·틈)가 작을수록 평평한 판 위 → 가산
+                float flat = Mathf.Abs(a - m) + Mathf.Abs(b - m);
+                float score = Mathf.Min(a, Mathf.Min(m, b)) - 1.5f * flat - 0.04f * Mathf.Abs(y - yLocal);
+                if (score > bestScore) { bestScore = score; bestY = y; }
+            }
+            yLocal = bestY;
+            float z0 = FrontZ(pts, x, yLocal, r);
+            if (float.IsNegativeInfinity(z0)) { WarnSnap("가슴 표면을 못 찾음"); return false; }
+            // 표면 기울기: 좌우 · 위아래로 조금 옮겨 앞쪽 거리를 비교 (값이 없으면 그 방향은 평평하다고 봄)
+            float zl = FrontZ(pts, x - d, yLocal, r), zr = FrontZ(pts, x + d, yLocal, r);
+            float zd = FrontZ(pts, x, yLocal - d, r), zu = FrontZ(pts, x, yLocal + d, r);
+            float dzdx = !float.IsNegativeInfinity(zl) && !float.IsNegativeInfinity(zr) ? (zr - zl) / (2f * d) : 0f;
+            float dzdy = !float.IsNegativeInfinity(zd) && !float.IsNegativeInfinity(zu) ? (zu - zd) / (2f * d) : 0f;
+            // 기울기는 ±35° 안으로 (팔·주름 때문에 튀지 않게)
+            dzdx = Mathf.Clamp(dzdx, -0.7f, 0.7f); dzdy = Mathf.Clamp(dzdy, -0.7f, 0.7f);
+            Vector3 nLocal = new Vector3(-dzdx, -dzdy, 1f).normalized;
+            Vector3 surf = new Vector3(x, yLocal, z0);
+            // 둥근 가슴판에 평평한 배지를 대면 한쪽이 몸에 묻힘 → 배지 크기 안의 앞쪽 표면 점 중 가장 튀어나온 만큼만 밖으로
+            float rad = diameter * 0.5f * 1.08f, lift = 0f;   // 정점 사이 곡면까지 덮도록 반지름에 8 % 여유
+            for (int i = 0; i < pts.Count; i++)
+            {
+                Vector3 q = pts[i] - surf;
+                float hgt = Vector3.Dot(q, nLocal);
+                if (hgt < -0.03f) continue;                                // 몸 뒤쪽 · 안쪽 점은 무시
+                if ((q - nLocal * hgt).sqrMagnitude > rad * rad) continue; // 배지 원 밖
+                if (hgt > lift) lift = hgt;
+            }
+            surf += nLocal * (Mathf.Min(lift, 0.03f) + 0.003f);
+            Vector3 nWorld = transform.TransformDirection(nLocal).normalized;
+            pos = transform.TransformPoint(surf) + nWorld * (halfT + 0.0012f);
+            rot = Quaternion.LookRotation(-nWorld, transform.up);   // +Z 가 몸 쪽
+            return true;
+        }
+
+        /// <summary>몸 루트 기준 (x, y) 근처 정점 중 가장 앞(z 최대, 몸통 가운데보다 앞만). 없으면 -∞</summary>
+        float frontFloor;   // 이 앞쪽(z)만 가슴 앞면으로 봄 = 지금 자세의 몸통 가운데
+        float FrontZ(List<Vector3> pts, float x, float y, float r)
+        {
+            float best = float.NegativeInfinity;
+            for (int i = 0; i < pts.Count; i++)
+            {
+                var p = pts[i];
+                if (Mathf.Abs(p.y - y) > r || Mathf.Abs(p.x - x) > r || p.z <= frontFloor) continue;
+                if (p.z > best) best = p.z;
+            }
+            return best;
         }
 
         /// <summary>투어 참가자 옷차림: 배지 (+ wearVest 가 켜져 있으면 조끼)</summary>
@@ -248,13 +332,13 @@ namespace ARILab
         }
 
         /// <summary>지금 자세의 몸통 정점 (척추·골반 본이 가장 크게 움직이는 정점만, 팔·다리·머리 제외). 몸 루트 기준 좌표</summary>
-        List<Vector3> TorsoPoints()
+        List<Vector3> TorsoPoints(bool includeJoints = false, bool includeShoulders = false)
         {
             var list = new List<Vector3>();
             foreach (var smr in GetComponentsInChildren<SkinnedMeshRenderer>())
             {
                 if (smr == null || smr.sharedMesh == null) continue;
-                if (smr.name.ToLowerInvariant().Contains("joint")) continue;
+                if (!includeJoints && smr.name.ToLowerInvariant().Contains("joint")) continue;
                 BoneWeight[] bw = null;
                 try { bw = smr.sharedMesh.boneWeights; } catch { bw = null; }
                 var bones = smr.bones;
@@ -262,8 +346,8 @@ namespace ARILab
                 smr.BakeMesh(baked, true);
                 var v = baked.vertices;
                 Destroy(baked);
+                Matrix4x4 m = BakedToWorld(smr, ref v);
                 bool useWeights = bw != null && bw.Length == v.Length && bones != null && bones.Length > 0;
-                Matrix4x4 m = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
                 for (int i = 0; i < v.Length; i++)
                 {
                     if (useWeights)
@@ -271,7 +355,9 @@ namespace ARILab
                         int bi = bw[i].boneIndex0;
                         if (bi < 0 || bi >= bones.Length || bones[bi] == null) continue;
                         string b = BoneShortName(bones[bi].name);
-                        if (b != "Spine" && b != "Spine1" && b != "Spine2" && b != "Hips") continue;
+                        bool torso = b == "Spine" || b == "Spine1" || b == "Spine2" || b == "Hips";
+                        // 배지용: 가슴판 윗부분은 어깨 · 목 뼈에 붙어 있으므로 함께 (팔 · 머리는 제외)
+                        if (!torso && !(includeShoulders && (b == "LeftShoulder" || b == "RightShoulder" || b == "Neck"))) continue;
                     }
                     Vector3 p = transform.InverseTransformPoint(m.MultiplyPoint3x4(v[i]));
                     if (!useWeights && Mathf.Abs(p.x) > height * 0.12f) continue;   // 가중치가 없으면 팔을 대충 뺌
@@ -279,6 +365,49 @@ namespace ARILab
                 }
             }
             return list;
+        }
+
+        /// <summary>
+        /// DCS 2026-12-01: BakeMesh 결과를 월드 좌표로 바꾸는 행렬.
+        /// 사람 모델(FBX, cm 단위 · 부모 크기 0.009)에서 BakeMesh(useScale: true) 정점이 cm 그대로 나와(키 179 m)
+        /// 예전 방식(위치 · 회전만 곱함)으로는 가슴 표면을 못 찾고 어림값 자리에 달려, 달 때 자세에 따라 몸 앞 · 옆으로 떠 보였음.
+        /// → useScale true / false 두 결과와 (위치 · 회전) / localToWorld 두 행렬 중 렌더러 월드 경계 상자와 크기 · 중심이 가장 맞는 조합을 고름.
+        /// </summary>
+        static Matrix4x4 BakedToWorld(SkinnedMeshRenderer smr, ref Vector3[] verts)
+        {
+            Bounds want = smr.bounds;
+            Matrix4x4 trs = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one), l2w = smr.transform.localToWorldMatrix;
+            Vector3[] best = verts; Matrix4x4 bestM = trs; float bestErr = float.MaxValue;
+            for (int bake = 0; bake < 2; bake++)
+            {
+                Vector3[] v = verts;
+                if (bake == 1)
+                {
+                    var tmp = new Mesh();
+                    smr.BakeMesh(tmp, false);
+                    v = tmp.vertices;
+                    Destroy(tmp);
+                }
+                if (v.Length == 0) continue;
+                for (int k = 0; k < 2; k++)
+                {
+                    var M = k == 0 ? trs : l2w;
+                    var b = new Bounds(M.MultiplyPoint3x4(v[0]), Vector3.zero);
+                    for (int i = 1; i < v.Length; i += 5) b.Encapsulate(M.MultiplyPoint3x4(v[i]));
+                    float err = Mathf.Abs(Mathf.Log(Mathf.Max(1e-4f, b.size.y) / Mathf.Max(1e-4f, want.size.y))) + (b.center - want.center).magnitude;
+                    if (err < bestErr) { bestErr = err; best = v; bestM = M; }
+                }
+            }
+            verts = best;
+            return bestM;
+        }
+
+        static bool snapWarned;
+        void WarnSnap(string why)
+        {
+            if (snapWarned) return;
+            snapWarned = true;
+            Debug.LogWarning("[VisitorBody] 배지를 가슴 표면에 못 붙여 어림 위치를 씁니다 (" + name + ": " + why + ")");
         }
 
         /// <summary>높이별 단면을 각도 칸마다 가장 바깥 거리로 잼. 정점이 너무 적으면 false</summary>
@@ -483,7 +612,7 @@ namespace ARILab
             tm.text = text; tm.anchor = TextAnchor.MiddleCenter; tm.alignment = TextAlignment.Center;
             tm.fontSize = 64; tm.fontStyle = style; tm.color = color;
             tm.characterSize = width / Mathf.Max(1, text.Length) * 10f / 64f * 1.6f;   // 대략값 → LateUpdate 에서 실제 폭에 맞춤
-            ARIFonts.Apply(tm);
+            ARIFonts.ApplyDepthTested(tm);   // DCS 2026-12-01: 배지 · 조끼 글씨는 몸 · 벽에 가려지게 (예전엔 벽 너머에서도 글씨만 떠 보였음)
             fits.Add(new LabelFit { tm = tm, width = width });
             return tm;
         }
@@ -532,7 +661,23 @@ namespace ARILab
             float lift = ph < 0.25f ? Mathf.Sin(ph / 0.25f * Mathf.PI) * tapLift : 0f;
             Vector3 tgt = reachPoint + reachNormal * (fingerLength + lift);
             float w = Mathf.SmoothStep(0f, 1f, reachW);
+            // DCS: 팔 길이로 모자라면 상체를 화면 쪽으로 살짝 숙임 (사람이 화면에 다가가 손가락으로 직접 누르는 자세)
+            if (spine != null && maxLean > 0f)
+            {
+                float arm = (foreR.position - armR.position).magnitude + (handR.position - foreR.position).magnitude;
+                float need = (tgt - armR.position).magnitude - arm * 0.92f;
+                if (need > 0f)
+                {
+                    Vector3 pivot = hips != null ? hips.position : transform.position + Vector3.up * height * 0.5f;
+                    float lever = Mathf.Max(0.2f, armR.position.y - pivot.y);
+                    float lean = Mathf.Min(maxLean, Mathf.Asin(Mathf.Clamp01(need / lever)) * Mathf.Rad2Deg) * w;
+                    Vector3 toT = tgt - pivot; toT.y = 0f;
+                    Vector3 side = Vector3.Cross(Vector3.up, toT.sqrMagnitude > 1e-6f ? toT.normalized : transform.forward);
+                    spine.rotation = Quaternion.AngleAxis(lean, side) * spine.rotation;
+                }
+            }
             SolveTwoBone(armR, foreR, handR, tgt, w);
+            ReachGap = reachOn ? (handR.position - tgt).magnitude : -1f;
         }
 
         /// <summary>

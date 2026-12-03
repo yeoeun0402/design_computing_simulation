@@ -29,3 +29,8 @@ crashlytics-build.properties
 
 # GitHub 100MB 제한 초과 데이터 (로컬에만 보관)
 /Datasets/Reachy/Demonstrations/20261126_085117_461_5de0b0bf95f6.jsonl
+/Datasets/Reachy/Demonstrations/20261201_041152_340_d0c200dba3b3.jsonl
+/Captures/DCS_Simulation_20261130/1_도슨트/docent3_move_align_explain.mp4
+/Captures/DCS_Views_20261201/2_카메라시점/v02_follow_F.mp4
+/Captures/DCS_Views_20261201/2_카메라시점/v05_cinematic_N.mp4
+/Captures/DCS_Views_20261201/6_도슨트전체/v13_docent_full_tour.mp4

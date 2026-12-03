@@ -8,6 +8,7 @@
 //     - 동선: 건물 밖 줄 → 왼쪽 입구 → 로비 대기 → Reachy 데스크 → 라운지 통로 → Main 전시장 (ReachyStation 에서 조정)
 //     - 원본은 무리 번호가 커질수록 밖에서 점점 멀리(무리당 3 m) 생겼음 → 빈 줄 자리(최대 3)에 생기게
 //     - Main 전시장에서 머무를 자리: 벽·작품·다른 무리와 겹치지 않고 입구에서 곧게 갈 수 있는 곳을 Play 중에 고름
+//     - (2026-11-30) 사람끼리 통과 → CrowdSeparation 이 겹침을 풀고, 막힌 웨이포인트·자리는 잠시 뒤 지나감
 using System.Collections;
 using System.Collections.Generic;
 using Reachy2Controller;
@@ -110,6 +111,7 @@ namespace ReachyExhibition
             int slot = group.members.IndexOf(actor);
             if (slot != 0)
             {
+                float closest = float.MaxValue, stuckSince = Time.time;
                 while (leader != null)
                 {
                     if (group.moving || group.finished)
@@ -120,7 +122,10 @@ namespace ReachyExhibition
                         // 대표가 기다리거나 데스크에 있는 동안 일행도 데스크 쪽을 본다
                         if (!group.served && Vector3.Distance(actor.transform.position, goal) < 0.25f) actor.Face(station.Dir(Vector3.back));
                     }
-                    if (group.finished && Vector3.Distance(actor.transform.position, group.anchor + group.offsets[slot]) < 0.3f)
+                    float toSpot = group.finished ? Vector3.Distance(actor.transform.position, group.anchor + group.offsets[slot]) : float.MaxValue;
+                    if (toSpot < closest - 0.05f) { closest = toSpot; stuckSince = Time.time; }
+                    // DCS: 자리를 다른 사람이 차지하고 있으면(CrowdSeparation 이 밀어냄) 1 m 안에서 3 s 머문 뒤 거기 섬
+                    if (group.finished && (toSpot < 0.3f || (toSpot < 1.0f && Time.time - stuckSince > 3f)))
                     {
                         actor.FollowGroup(actor.transform.position);
                         actor.Face(group.anchor - station.toMainRoute[station.toMainRoute.Length - 1]);
@@ -181,9 +186,21 @@ namespace ReachyExhibition
         private IEnumerator DepartGroup(ExhibitionVisitorModel leader, params Vector3[] route)
         {
             // Retrace the cleared lane: crowd movement follows the planned waypoints directly (원본과 같음).
+            // DCS: CrowdSeparation 이 다른 사람과 겹치지 않게 밀어 주므로, 그 점을 누가 차지하고 있으면 정확히 못 닿을 수 있음
+            //      → 1 m 안까지 와서 2.5 s 동안 더 가까워지지 않으면 그 점은 지난 것으로 봄
             foreach (Vector3 point in route)
-                while (Vector3.Distance(leader.transform.position, point) > 0.18f)
-                { leader.FollowGroup(point); yield return null; }
+            {
+                float best = float.MaxValue, stuckSince = Time.time;
+                while (true)
+                {
+                    float d = Vector3.Distance(leader.transform.position, point);
+                    if (d <= 0.18f) break;
+                    if (d < best - 0.05f) { best = d; stuckSince = Time.time; }
+                    else if (d < 1.0f && Time.time - stuckSince > 2.5f) break;
+                    leader.FollowGroup(point);
+                    yield return null;
+                }
+            }
             leader.FollowGroup(leader.transform.position);
         }
 

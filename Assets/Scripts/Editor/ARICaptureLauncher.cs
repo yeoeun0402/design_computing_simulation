@@ -26,6 +26,15 @@ namespace ARILab.EditorTools
         [MenuItem("ARI Lab/촬영/기록 영상 자동 촬영 (전부)", false, 200)]
         public static void RunFromMenu() { Launch("", false); }
 
+        [MenuItem("DCS/촬영/시뮬레이션 영상 촬영 (1배속 · 벽 적게 보이는 시점)", false, 300)]
+        public static void RunDcsFromMenu() { Launch("dcs", false); }
+
+        [MenuItem("DCS/촬영/탑뷰 이동 경로 사진", false, 301)]
+        public static void RunPathsFromMenu() { Launch("paths", false); }
+
+        [MenuItem("DCS/촬영/화면(뷰)별 영상 (처음부터 · 1배속)", false, 302)]
+        public static void RunViewsFromMenu() { Launch("views", false); }
+
         /// <summary>-executeMethod 진입점</summary>
         public static void Run()
         {

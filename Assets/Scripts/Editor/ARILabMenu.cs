@@ -722,7 +722,8 @@ namespace ARILab.EditorTools
             go.name = "Nefertiti";
             go.transform.SetParent(parent, true);
             go.transform.position = basePos;
-            go.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            // DCS 2026-11-30: FBX 가 Z-up 이라 yaw 만 주면 얼굴을 바닥으로 하고 누웠음 → X축 +90° 로 세움 (yaw 180 = 얼굴이 -z 관람객 쪽)
+            go.transform.rotation = Quaternion.AngleAxis(90f, Vector3.right) * Quaternion.Euler(0f, yaw, 0f);
             FitHeightOrSize(go, height, -1f);
             // 바닥을 다이 윗면에 맞춤
             var b = RendererBounds(go);

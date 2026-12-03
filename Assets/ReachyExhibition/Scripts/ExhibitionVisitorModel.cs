@@ -6,6 +6,7 @@
 //     - 화면 반반(로봇 눈 | 관람객 시점) 카메라는 ReachyViewController 가 [5] 키로 켤 때만 만든다
 //       (원본은 Play 하면 항상 화면을 반으로 나눠서 ARI 화면을 덮었음)
 //     - 상의 색: 원본의 Built-in 표면 셰이더 대신 URP Lit 재질 2개 (상체 뼈대 가중치로 삼각형을 나눔)
+//     - (2026-11-30) 사람끼리 통과하던 문제: All 목록에 등록 → CrowdSeparation 이 매 프레임 겹침을 풀어 줌
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -45,6 +46,11 @@ namespace ReachyExhibition
         public int GroupId;
         public bool AtDesk => atDesk;
         public bool HandoverHasFailed => handoverFailed;
+
+        /// <summary>씬의 Reachy 관람객 전부 — CrowdSeparation 이 사람끼리 겹치지 않게 할 때 씀</summary>
+        public static readonly List<ExhibitionVisitorModel> All = new List<ExhibitionVisitorModel>();
+        private void OnEnable() { if (!All.Contains(this)) All.Add(this); }
+        private void OnDisable() { All.Remove(this); }
 
         internal void ConfigureCrowd(ExhibitionCrowd crowd, int id, Reachy2PamphletHandoverTest service)
         { Crowd = crowd; CrowdId = id; handover = service; }

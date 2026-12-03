@@ -3,7 +3,8 @@
 //   Following : 로봇이 지나간 자취(trail)를 1.8 m 뒤부터 두 줄로 따라감 → 로봇 경로가 이미 안전하므로 벽을 뚫지 않음
 //   Viewing   : 작품 앞 관람 위치(Exhibit 관람 영역, 로봇과 1.3 m 이상)로 흩어져 작품을 봄
 //   Farewell  : 출구 앞에서 로봇 앞에 모임 → Release 후 다시 자유 관람
-//   터치스크린 : StartTouch() — 참가자가 한 명씩 로봇 화면 앞(0.65 m)까지 가서 버튼을 누르고(출발 버튼 · 설문) 제자리로 돌아감.
+//   터치스크린 : StartTouch() — 참가자가 한 명씩 로봇 화면 앞(화면에서 약 0.45~0.5 m, DCS 2026-11-30 예전 0.74 m)까지 가서
+//               손가락으로 직접 버튼을 누르고(팔이 모자라면 상체를 숙임, 출발 버튼 · 설문) 제자리로 돌아감.
 //               그 사람만 개인 공간 예외(allowCloseToRobot). 나머지는 늘 로봇과 robotSpace(1.5 m) 이상.
 //   (2026-11-11) 참가자는 형광 조끼 + 가슴에 "도슨트 관람중" 배지 (2026-11-16 명찰 → 캔뱃지) (VisitorBody), 화면을 누를 때 오른손을 뻗어 직접 누름.
 //               설문은 사람이 서 있는 쪽에서 로봇에게 다가가고(로봇 정면으로 돌아가지 않음), 로봇이 그 사람 쪽으로 돈다 (DocentTour).
@@ -31,6 +32,10 @@ namespace ARILab
         public float touchDistance = 0.65f;
         [Tooltip("설문 때 가슴 터치스크린에서 사람 중심까지 수평 거리 m (2026-11-16: 예전엔 touchDistance 0.65 m = 화면에서 약 0.74 m 로 너무 멀어서 줄임)")]
         public float surveyScreenDistance = 0.5f;
+        [Tooltip("출발 버튼: 가슴 터치스크린에서 사람 중심까지 수평 거리 m (DCS 2026-11-30: 예전엔 로봇 중심에서 0.65 m = 화면에서 약 0.74 m 라 팔이 닿지 않았음)")]
+        public float startScreenDistance = 0.44f;
+        [Tooltip("사람이 로봇 몸통(바퀴 받침)과 겹치지 않는 최소 거리: 로봇 중심에서 m")]
+        public float minFromRobotCenter = 0.38f;
         [Tooltip("설문: 로봇이 아직 사람 쪽으로 돌아서지 않았으면 로봇 중심에서 이 거리 밖에서 기다림 m (몸통 뒤쪽과 겹치지 않게)")]
         public float surveyWaitDistance = 0.8f;
 
@@ -405,13 +410,10 @@ namespace ARILab
                 Vector3 toPerson = NavMath.Flat(toucher.w.transform.position - touchRobot.position);
                 if (toPerson.sqrMagnitude > 0.04f) approach = toPerson.normalized;
             }
-            float dist = touchDistance;
-            if (touchFromOwnSide)
-            {
-                // 설문: 화면 기준으로 가까이. 화면은 로봇 중심보다 조금 뒤(URDF x -0.093)에 있으므로 그 앞뒤 위치를 더함
-                float screenAhead = Vector3.Dot(NavMath.Flat(ScreenPoint() - touchRobot.position), NavMath.Flat(touchRobot.forward).normalized);
-                dist = Mathf.Clamp(screenAhead + surveyScreenDistance, 0.36f, touchDistance);
-            }
+            // 화면 기준으로 가까이 (출발 버튼 · 설문 모두). 화면은 로봇 중심보다 조금 뒤(URDF x -0.093)에 있으므로 그 앞뒤 위치를 더함
+            //   DCS 2026-11-30: 출발 버튼도 예전엔 로봇 중심에서 touchDistance(0.65 m) → 손이 화면에 닿지 않아 화면 거리 기준으로 바꿈
+            float screenAhead = Vector3.Dot(NavMath.Flat(ScreenPoint() - touchRobot.position), NavMath.Flat(touchRobot.forward).normalized);
+            float dist = Mathf.Clamp(screenAhead + (touchFromOwnSide ? surveyScreenDistance : startScreenDistance), minFromRobotCenter, touchDistance);
             Vector3 front = NavMath.Flat(touchRobot.position + approach * dist);
             toucher.path = GridPlanner.VisitorMap.Plan(toucher.w.transform.position, front);
             if (toucher.path.Count == 0) toucher.path.Add(front);

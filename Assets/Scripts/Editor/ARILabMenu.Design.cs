@@ -1038,14 +1038,14 @@ namespace ARILab.EditorTools
             var dark = MatSteelDark();
             float pz = Z_STATION_N - INNER_T * 0.5f;   // 셔터 벽의 Station 쪽 면
             // ---- 정비 작업대 · 부품 캐비닛 (자리 · 크기 그대로)
-            Box("MaintenanceBench", deco, new Vector3(23.5f, 0.41f, 19.95f), new Vector3(4.0f, 0.82f, 0.7f), M("D_BenchBlue", new Color(0.24f, 0.33f, 0.45f), 0.45f, 0.3f), obs);
-            TBox("BenchTop", deco, new Vector3(23.5f, 0.845f, 19.95f), new Vector3(4.04f, 0.05f, 0.74f), MatOak(), 0, false);
-            Deco("Pegboard", deco, new Vector3(23.5f, 1.6f, pz - 0.03f), new Vector3(3.8f, 1.1f, 0.03f), M("D_Pegboard", new Color(0.30f, 0.31f, 0.33f), 0.3f));
+            Box("MaintenanceBench", deco, new Vector3(23.0f, 0.41f, 19.95f), new Vector3(4.0f, 0.82f, 0.7f), M("D_BenchBlue", new Color(0.24f, 0.33f, 0.45f), 0.45f, 0.3f), obs);
+            TBox("BenchTop", deco, new Vector3(23.0f, 0.845f, 19.95f), new Vector3(4.04f, 0.05f, 0.74f), MatOak(), 0, false);
+            Deco("Pegboard", deco, new Vector3(23.0f, 1.6f, pz - 0.03f), new Vector3(3.8f, 1.1f, 0.03f), M("D_Pegboard", new Color(0.30f, 0.31f, 0.33f), 0.3f));
             var toolRed = M("D_ToolRed", new Color(0.70f, 0.14f, 0.10f), 0.4f);
             for (int t = 0; t < 7; t++)
-                Deco("Tool_" + t, deco, new Vector3(21.9f + t * 0.52f, 1.45f + (t % 3) * 0.18f, pz - 0.06f), new Vector3(0.05f, 0.3f + (t % 2) * 0.12f, 0.03f), t % 3 == 0 ? toolRed : dark);
-            Box("PartsCabinet", deco, new Vector3(25.85f, 0.9f, 16.0f), new Vector3(0.6f, 1.8f, 1.6f), steel, obs);
-            Deco("PartsCabinet_Seam", deco, new Vector3(25.545f, 0.95f, 16.0f), new Vector3(0.012f, 1.6f, 0.012f), dark);
+                Deco("Tool_" + t, deco, new Vector3(21.4f + t * 0.52f, 1.45f + (t % 3) * 0.18f, pz - 0.06f), new Vector3(0.05f, 0.3f + (t % 2) * 0.12f, 0.03f), t % 3 == 0 ? toolRed : dark);
+            Box("PartsCabinet", deco, new Vector3(25.85f, 0.9f, 16.55f), new Vector3(0.6f, 1.8f, 1.6f), steel, obs);
+            Deco("PartsCabinet_Seam", deco, new Vector3(25.545f, 0.95f, 16.55f), new Vector3(0.012f, 1.6f, 0.012f), dark);   // 2026-12-01 정비대 x −0.5 · 캐비닛 z +0.55: 동쪽 벽에 설치 로봇 충전 독 4개 (DcsStationRobots)
             // ---- 장비 캐비닛 3개 (서쪽 북측 벽 앞: 도크 · 셔터 동선과 6 m 이상 떨어짐)
             string[] tags = { "BATTERY", "TOOLS", "SPARE PARTS" };
             for (int i = 0; i < 3; i++) EquipmentLocker(deco, "Locker_" + (i + 1), new Vector3(3.5f + i * 1.5f, 0f, pz - 0.32f), tags[i], obs);

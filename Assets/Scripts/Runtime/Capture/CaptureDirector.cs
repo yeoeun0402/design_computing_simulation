@@ -103,7 +103,18 @@ namespace ARILab
             public float[] stills;                  // 영상 시간(s) 에 사진(.png)도 저장
             public System.Func<float, string> stillName;   // 사진 파일 이름 (없으면 name_사진N)
             public float minSeconds = 3f;           // done 검사 시작 시간
+            // (2026-11-30 DCS 시뮬레이션 영상용 추가)
+            public bool keepScenario;               // true = 앞 촬영의 시나리오를 이어서 (멈추지 않음)
+            public System.Func<bool> preroll;       // 촬영 전 이 조건이 될 때까지 시뮬레이션만 진행 (영상에 안 들어감)
+            public float prerollMax = 120f, prerollScale = 1f;
+            public bool panel;                      // 센서 작동 패널(오른쪽 아래) 함께 찍기 → 터치스크린 화면은 오른쪽 위
+            public bool noText;                     // 제목 · 상태 글자 없이 (화면을 다른 스크립트가 꾸밀 때)
+            // (2026-12-01 탑뷰 경로 사진 · 화면별 영상용 추가)
+            public bool caption;                    // 앱 화면 그대로 찍고, 제목은 첫 5 초만 가운데 위에 (상태 글자 없음)
+            public System.Action ready;             // preroll 이 끝난 뒤 · 촬영 직전에 한 번 (예: 발자취 선 그리기)
         }
+
+        string legendText;                          // showLegend 일 때 아래에 띄우는 범례 (null = slide06 기본 범례)
 
         List<Shot> Shots()
         {
@@ -207,6 +218,7 @@ namespace ARILab
         }
 
         float timeSinceSkip, movedSince;
+        Shot curShot;
 
         // ============================================================ 진행
         IEnumerator RunAll(List<Shot> list = null, string dir = null, bool quitAfter = false)
@@ -245,6 +257,9 @@ namespace ARILab
             if (fc != null && fcMode != fc.mode) fc.SetMode(fcMode);
             if (hud != null) hud.show = hudShow;
             ARINavigator.ShowLines = lines; SensorView.Show = sensors; SimHUD.CaptureMinimal = false; SimHUD.HideHint = false;
+            SensorActivityPanel.ForceShow = false; curShot = null;
+            HideCeilingForCapture(false);
+            EndOrtho(); legendText = null;
             wantPos = null; Running = false;
             Debug.Log("[Capture] 촬영 끝 → " + outDir);
             if (quitAfter)
@@ -259,21 +274,37 @@ namespace ARILab
         IEnumerator RunShot(Shot s)
         {
             // 준비: 시나리오 정리, 화면 정보 숨김, 카메라를 이 스크립트가 잡음
-            sel.StopScenario();
+            if (!s.keepScenario) sel.StopScenario();
             ClearOverlay();
             SetVisitorsVisible(true);
             Time.captureFramerate = 0; Time.timeScale = 1f;
+            curShot = s;
+            SensorActivityPanel.ForceShow = s.panel;
             if (hud != null) hud.show = false;
             SimHUD.CaptureMinimal = false; SensorView.Show = false; ARINavigator.ShowLines = false;
             if (fc != null) fc.enabled = s.useFollowCam;
             if (!s.useFollowCam) { cam.fieldOfView = 55f; cam.nearClipPlane = 0.1f; }
-            title = s.title; status = ""; showInset = s.inset && !s.photo; showLegend = s.legend; showStatus = !s.photo;
+            title = s.noText ? "" : s.title; status = ""; showInset = s.inset && !s.photo; showLegend = s.legend; showStatus = !s.photo && !s.noText && !s.caption;
+            legendText = null;
             timeSinceSkip = 0f; movedSince = 0f; camFollow = false; camK = 0.12f;
             wantPos = null; wantLook = null;
             shotGui = s.gui; statusFrac = 1f; SimHUD.HideHint = true;
+            videoClock = 0f; smart = null;
             s.setup();
             if (hud != null && SimHUD.CaptureMinimal) hud.show = true;
             yield return null; yield return null;
+            if (s.preroll != null)
+            {
+                // 보여 줄 장면이 시작될 때까지 (예: 참가자가 집결 구역에 거의 다 옴) 시뮬레이션만 돌림 — 영상에는 안 들어감
+                Time.timeScale = s.prerollScale;
+                float pt = 0f;
+                while (pt < s.prerollMax && !stopRequested && !s.preroll()) { pt += Time.deltaTime; yield return null; }
+                Time.timeScale = 1f;
+                Debug.Log("[Capture] 준비 " + pt.ToString("F0") + " s (시뮬레이션 시간, 영상 제외)");
+                camFollow = false;
+                smartInit = false;   // 자동 시점: 지금 장면 기준으로 자리 다시 고르기
+            }
+            if (s.ready != null) { s.ready(); yield return null; }
             Debug.Log("[Capture] (" + shotNo + "/" + shotTotal + ") " + s.name + " — " + s.title);
             string dir = string.IsNullOrEmpty(s.sub) ? outDir : Path.Combine(outDir, s.sub);
             Directory.CreateDirectory(dir);
@@ -322,7 +353,7 @@ namespace ARILab
             Time.captureFramerate = 0; Time.timeScale = 1f;
             Destroy(frame); rt.Release(); Destroy(rt);
             if (s.cleanup != null) s.cleanup();
-            shotGui = null;
+            shotGui = null; SensorActivityPanel.ForceShow = false; curShot = null;
             Debug.Log("[Capture] 저장: " + path + " (" + (n / (float)fps).ToString("F1") + " s, " + n + " 프레임)");
 #else
             yield break;
@@ -563,7 +594,7 @@ namespace ARILab
         }
 
         // ============================================================ 화면 위 글자 (영상에 함께 찍힘)
-        GUIStyle titleStyle, statusStyle;
+        GUIStyle titleStyle, statusStyle, legendStyle;
         int styleH;
 
         void OnGUI()
@@ -582,9 +613,31 @@ namespace ARILab
             float m = Screen.height * 0.02f;
             var bg = GUI.backgroundColor;
             GUI.backgroundColor = new Color(0f, 0f, 0f, 0.85f);
-            var tc = new GUIContent(title);
-            Vector2 ts = titleStyle.CalcSize(tc);
-            GUI.Box(new Rect(m, m, Mathf.Min(ts.x, Screen.width - 2 * m), ts.y), tc, titleStyle);
+            bool panelShot = curShot != null && curShot.panel;
+            float insetW = showInset ? Screen.width * (panelShot ? 0.22f : 0.30f) : 0f;
+            bool cap = curShot != null && curShot.caption;
+            if (cap)
+            {
+                // 화면별 영상: 앱 화면 위에 "어떤 화면인지" 이름표를 첫 5 초만 가운데 위에 (마지막 1 초 동안 흐려짐)
+                float a = Mathf.Clamp01(5f - videoClock);
+                if (a > 0f && !string.IsNullOrEmpty(title))
+                {
+                    var tc = new GUIContent(title);
+                    Vector2 ts = titleStyle.CalcSize(tc);
+                    float tw = Mathf.Min(ts.x, Screen.width - 2 * m);
+                    var col = GUI.color; GUI.color = new Color(1f, 1f, 1f, a);
+                    GUI.backgroundColor = new Color(0.02f, 0.25f, 0.4f, 0.92f * a);
+                    GUI.Box(new Rect((Screen.width - tw) * 0.5f, Screen.height * 0.12f, tw, ts.y), tc, titleStyle);
+                    GUI.color = col; GUI.backgroundColor = new Color(0f, 0f, 0f, 0.85f);
+                }
+            }
+            else if (!string.IsNullOrEmpty(title))
+            {
+                var tc = new GUIContent(title);
+                Vector2 ts = titleStyle.CalcSize(tc);
+                float tw = Screen.width - 2 * m - (panelShot && showInset ? insetW + m : 0f);
+                GUI.Box(new Rect(m, m, Mathf.Min(ts.x, tw), ts.y), tc, titleStyle);
+            }
             string st = status;
             if (string.IsNullOrEmpty(st) && sel != null)
             {
@@ -592,26 +645,27 @@ namespace ARILab
                 else if (sel.docent != null && sel.docent.Running) st = DocentTour.StepLabel(sel.docent.CurrentStep) + "   " + FirstLine(sel.docent.DetailLine);
                 if (sel.docent != null && sel.docent.Running && !string.IsNullOrEmpty(sel.docent.AnnouncementLine)) st += "\n" + sel.docent.AnnouncementLine;
             }
-            float insetW = showInset ? Screen.width * 0.30f : 0f;
+            float rightW = panelShot ? SensorActivityPanel.PanelWidth : insetW;
             if (showStatus && !string.IsNullOrEmpty(st))
             {
-                float sw = Mathf.Min(Screen.width - 3 * m - insetW, Screen.width * statusFrac - 2 * m);
+                float sw = Mathf.Min(Screen.width - 3 * m - rightW, Screen.width * statusFrac - 2 * m);
                 float sh = statusStyle.CalcHeight(new GUIContent(st), sw);
                 GUI.Box(new Rect(m, Screen.height - sh - m, sw, sh), st, statusStyle);
             }
             if (showInset && robot != null && robot.screen != null && robot.screen.Texture != null)
             {
                 float ih = insetW / 1.5f;
-                var r = new Rect(Screen.width - insetW - m, Screen.height - ih - m, insetW, ih);
+                var r = new Rect(Screen.width - insetW - m, panelShot ? m : Screen.height - ih - m, insetW, ih);
                 GUI.Box(new Rect(r.x - 4, r.y - 4, r.width + 8, r.height + 8), "");
                 GUI.DrawTexture(r, robot.screen.Texture, ScaleMode.StretchToFill, false);
             }
             if (showLegend)
             {
-                string lg = "<color=#4A8CFF>●</color> 로봇 해설 위치    <color=#FF8C1A>○</color> 관람 범위    <b>숫자</b> 작품 번호    방문 순서 1 → 7 → 2 → 3 → 4 → 5 → 6";
+                string lg = legendText ?? "<color=#4A8CFF>●</color> 로봇 해설 위치    <color=#FF8C1A>○</color> 관람 범위    <b>숫자</b> 작품 번호    방문 순서 1 → 7 → 2 → 3 → 4 → 5 → 6";
                 var lc = new GUIContent(lg);
-                Vector2 ls = statusStyle.CalcSize(lc);
-                GUI.Box(new Rect(m, Screen.height - ls.y - m, ls.x, ls.y), lc, statusStyle);
+                if (legendStyle == null || legendStyle.fontSize != statusStyle.fontSize) legendStyle = new GUIStyle(statusStyle) { wordWrap = false };
+                Vector2 ls = legendStyle.CalcSize(lc);   // 줄은 범례 글에서 \n 으로 직접 나눔 (자동 줄바꿈은 높이 계산이 어긋나 글씨가 잘렸음)
+                GUI.Box(new Rect(m, Screen.height - ls.y - m, Mathf.Min(ls.x, Screen.width - 2 * m), ls.y), lc, legendStyle);
             }
             GUI.backgroundColor = bg;
         }

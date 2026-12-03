@@ -26,6 +26,7 @@ namespace ARILab
 
         void Start()
         {
+            RememberStartCamera();
             if (!File.Exists(AutorunFile)) return;
             string only = File.ReadAllText(AutorunFile).Trim();
             File.Delete(AutorunFile);
@@ -44,8 +45,9 @@ namespace ARILab
         {
             if (InputCompat.Down(KeyCode.F9))
             {
+                bool shift = InputCompat.Held(KeyCode.LeftShift) || InputCompat.Held(KeyCode.RightShift);
                 if (Running) { stopRequested = true; Debug.Log("[Capture] 멈춤 요청"); }
-                else StartCoroutine(StartRecordings("", false));
+                else StartCoroutine(StartRecordings(shift ? "dcs" : "", false));   // Shift+F9 = DCS 시뮬레이션 영상 (1배속)
             }
         }
 
@@ -63,13 +65,18 @@ namespace ARILab
                 else { dockPos = robot.transform.position; dockRot = robot.transform.rotation; }
                 dockKnown = true;
             }
-            var list = RecordingShots();
+            // "dcs" 또는 "dcs:이름,이름" = DCS 시뮬레이션 영상 (1배속, CaptureDirector.Dcs.cs)
+            // "paths" = 탑뷰 이동 경로 사진 · "views" = 화면(뷰)별 영상 (CaptureDirector.Views.cs, 2026-12-01)
+            string set = only.StartsWith("dcs") ? "dcs" : only.StartsWith("paths") ? "paths" : only.StartsWith("views") ? "views" : "";
+            if (set.Length > 0) only = only.Length > set.Length && only[set.Length] == ':' ? only.Substring(set.Length + 1) : "";
+            bool dcs = set == "dcs";
+            var list = dcs ? DcsShots() : set == "paths" ? PathShots() : set == "views" ? ViewShots() : RecordingShots();
             if (!string.IsNullOrEmpty(only))
             {
                 var keep = new HashSet<string>(only.Replace(" ", "").Replace("\n", "").Split(','));
                 list.RemoveAll(s => !keep.Contains(s.name));
             }
-            string dir = Path.Combine(Folder, "Recordings_" + System.DateTime.Now.ToString("yyyyMMdd"));
+            string dir = Path.Combine(Folder, (dcs ? "DCS_Simulation_" : set == "paths" ? "DCS_TopView_" : set == "views" ? "DCS_Views_" : "Recordings_") + System.DateTime.Now.ToString("yyyyMMdd"));
             yield return RunAll(list, dir, quitAfter);
         }
 
@@ -845,7 +852,7 @@ namespace ARILab
             GUI.color = o;
         }
 
-        // ---------------------------------------------------------------- LED (상태별 색 · 로봇 둘레를 돌며)
+        // ---------------------------------------------------------------- LED (상태별 색 · 귀 LED 와 등 LED 가 함께 보이는 고정 시점, DCS 2026-11-30 예전엔 로봇 둘레를 돌았음)
         static readonly StatusLed.State[] LedStates = { StatusLed.State.Charging, StatusLed.State.Idle, StatusLed.State.Moving, StatusLed.State.Docent, StatusLed.State.Caution, StatusLed.State.Emergency };
         const float LedSeg = 4f;
 
@@ -868,17 +875,16 @@ namespace ARILab
                     Physics.SyncTransforms();
                     robot.enabled = false;   // 상태 결정(DecideLed)을 잠시 끄고 이 촬영이 LED 를 직접 바꿈
                     if (robot.led != null) robot.led.Set(LedStates[0]);
-                    float t0 = Time.time;
-                    Vector3 head = p + Vector3.up * 1.42f;
-                    wantPos = () =>
-                    {
-                        float a = (Time.time - t0) / (LedStates.Length * LedSeg) * 360f + 20f;
-                        Vector3 f = robot.transform.forward;
-                        Vector3 dir = Quaternion.Euler(0f, a, 0f) * NavMath.Flat(f).normalized;
-                        return head + dir * 1.35f + Vector3.up * 0.18f;
-                    };
-                    wantLook = () => head;
-                    camK = 0.25f;
+                    // 왼쪽 뒤 45° 에서: 왼쪽 귀 LED 와 등 LED 가 한 화면에 (색이 바뀌는 것이 잘 보이게 고정)
+                    Vector3 f0 = NavMath.Flat(robot.transform.forward).normalized;
+                    Vector3 dir0 = Quaternion.Euler(0f, -135f, 0f) * f0;
+                    Transform ear = robot.led != null ? NavMath.FindDeep(robot.transform, robot.led.leftEarFrame) : null;
+                    Transform back = robot.led != null ? NavMath.FindDeep(robot.transform, robot.led.backFrame) : null;
+                    Vector3 focus = ear != null && back != null ? Vector3.Lerp(ear.position, back.position, 0.5f) : p + Vector3.up * 1.3f;
+                    Vector3 camAt = focus + dir0 * 1.45f + Vector3.up * 0.28f;
+                    wantPos = () => camAt;
+                    wantLook = () => focus;
+                    camK = 1f;
                 },
                 tick = t =>
                 {

@@ -164,7 +164,7 @@ namespace ARILab
             // ---------------- 맨 아래 두 줄: ① 화면 패널 단축키  ② 시뮬레이션·카메라·시나리오 키
             string spd = "<b>×" + Speeds[speedIndex] + "</b>" + (Speeds[speedIndex] > 1f && measuredSpeed < Speeds[speedIndex] * 0.8f ? " (실제 ×" + measuredSpeed.ToString("F1") + ")" : "");
             string bar = "<b>화면</b>  [H] 전체  [I] 상태 " + On(showStatus) + "  [K] 조작 안내 " + On(showKeys) + "  [M] 터치스크린 " + (screenSize == 0 ? On(false) : screenSize == 1 ? "<color=#7CFC9A>보통</color>" : "<color=#7CFC9A>크게</color>") +
-                         "  [G] 카메라 영상 " + On(showCamera) + "  <b>[O] 센서 인식</b> " + On(SensorView.Show) + "  [L] 경로·waypoint " + On(ARINavigator.ShowLines) +
+                         "  [G] 카메라 영상 " + On(showCamera) + "  <b>[O] 센서 인식</b> " + On(SensorView.Show) + "  <b>[J] 센서 작동</b> " + On(SensorActivityPanel.Show) + "  [L] 경로·waypoint " + On(ARINavigator.ShowLines) +
                          "\n<b>시뮬</b>  [ / ] 배속 " + spd + "   |  카메라 " + (fc != null ? fc.ModeLabel : "-") + " [V] 로봇 시점 [F] 추적 [N] 촬영 [T] 탑뷰   |  [1] 도슨트 [2] 상황 [3] 사람 시점 [4] 센서 소개 [0] 로봇 전환 [Esc] 수동  |  <b>[5] Reachy 데스크</b>  <b>[F11] 사진 [F12] 녹화</b>" +
                          "   |  눌린 키: " + lastKeys;
             GUI.Box(new Rect(margin, Screen.height - bottomBar - 2f, Screen.width - margin * 2f, bottomBar), bar, hint);
@@ -283,6 +283,8 @@ namespace ARILab
             sb.AppendLine("  로봇 추적/시점: 방향키·WASD = 로봇 조종, 마우스 드래그 = 시점 돌리기, 휠 = 확대");
             sb.AppendLine("<b>사람 시점</b>  [3] 투어 참가자 1인칭으로 도슨트 따라가기 (다시 3 = 끝)  [Esc]/[Space] 자동 ↔ 직접 조작 (↑↓ 걷기 · ←→ 돌기 · Shift 빠르게) · 이때 시나리오 중지는 [9]");
             sb.AppendLine("<b>센서 인식</b>  [O] 정면 카메라 객체 인식(사람·작품 상자) · 2D LiDAR 거리 지도 · 바닥 스캔선 · 사람 머리 위 거리");
+            sb.AppendLine("<b>센서 작동</b>  [J] 오른쪽 아래 패널: 지금 상황(긴급 정지 · 돌진 · 둘러싸임 · 혼잡 …)에서 쓰는 센서와 값 + 3D 시야 · 거리 링");
+            sb.AppendLine("<b>센서 소개</b>  [4] 센서 6종 화면 → [1]~[6] 그 센서를 쓰는 상황 실행 · [0] 전체 보기 · [Space] 다시 · [Esc] 끝");
             sb.AppendLine("<b>시뮬레이션</b>  [0] 로봇 전환  [1] 도슨트  [2] 상황 (다시 2 = 다음)  [4] 센서 소개  [Esc]/[9] 수동으로  [R] 도크로  [Space] 정지");
             sb.AppendLine("  상황: ① 작품 앞 혼잡 → 다음 작품  ② 해설 끝 이동 안내(음성·LED)  ③ 돌진 → 긴급 정지  ④ 수동 조종으로 피하기 ([B] 안전 보조)  ⑤ 배터리  ⑥ 긴급 버튼");
             sb.AppendLine("<b>Reachy 2 인포데스크</b>  [5] 화면 전환: ARI 기본 → Reachy 눈 | 관람객 시점 → 인포데스크 전경 (로비에서 팜플렛 전달, 관람객 무리 자동 입장)");

@@ -162,5 +162,29 @@ namespace ARILab
             var r = tm.GetComponent<MeshRenderer>();
             if (r != null) r.sharedMaterial = f.material;
         }
+
+        static Material depthTested;
+        /// <summary>
+        /// DCS 2026-12-01: 물체에 붙은 글씨용 (배지 등). 기본 글꼴 재질(GUI/Text Shader)은 URP 에서 깊이 검사를 안 해서
+        /// 벽 · 몸 뒤에 있어도 글씨가 보임 → 깊이 검사(LessEqual)를 하는 글씨 셰이더로 그림.
+        /// </summary>
+        public static void ApplyDepthTested(TextMesh tm)
+        {
+            Apply(tm);
+            var f = Korean;
+            var r = tm != null ? tm.GetComponent<MeshRenderer>() : null;
+            if (f == null || r == null) return;
+            if (depthTested == null)
+            {
+                // 재질 속성(unity_GUIZTestMode)으로는 URP 에서 깊이 검사가 켜지지 않아 전용 셰이더 사용 (Resources/Shaders/DCS_TextDepthTested.shader)
+                var sh = Shader.Find("DCS/Text Depth Tested");
+                if (sh == null) return;   // 셰이더가 없으면 예전 글꼴 재질 그대로
+                depthTested = new Material(sh) { name = "Font (depth tested)" };
+                // 동적 글꼴은 새 글자가 들어오면 글꼴 텍스처를 다시 만듦 → 복사한 재질도 새 텍스처로
+                Font.textureRebuilt += fr => { if (depthTested != null && fr == cached) depthTested.mainTexture = fr.material.mainTexture; };
+            }
+            depthTested.mainTexture = f.material.mainTexture;
+            r.sharedMaterial = depthTested;
+        }
     }
 }

@@ -17,6 +17,8 @@ namespace ReachyExhibition
     {
         public enum View { Ari, Split, Desk }
         public View Mode { get; private set; } = View.Ari;
+        /// <summary>DCS 시뮬레이션 영상 촬영이 Reachy 화면을 찍을 때: 촬영 중이어도 ARI 화면으로 되돌리지 않음</summary>
+        public static bool KeepDuringCapture;
         public static string ModeLabel(View v) { return v == View.Split ? "Reachy 눈 | 관람객 시점" : v == View.Desk ? "인포데스크 전경" : "ARI 기본 화면"; }
 
         ReachyStation station;
@@ -90,12 +92,13 @@ namespace ReachyExhibition
 
         void Update()
         {
-            if (InputCompat.Down(KeyCode.Alpha5) || InputCompat.Down(KeyCode.Keypad5))
+            // 센서 소개(키 4) 중에는 5 = "5. LED" 센서 (SensorShowcase)
+            if (!SensorShowcase.Active && (InputCompat.Down(KeyCode.Alpha5) || InputCompat.Down(KeyCode.Keypad5)))
                 SetMode((View)(((int)Mode + 1) % 3));
             if (Mode != View.Ari)
             {
                 if (ariCapture == null) ariCapture = FindAnyObjectByType<CaptureDirector>();
-                if (ariCapture != null && ariCapture.Running) SetMode(View.Ari);
+                if (ariCapture != null && ariCapture.Running && !KeepDuringCapture) SetMode(View.Ari);
             }
         }
 

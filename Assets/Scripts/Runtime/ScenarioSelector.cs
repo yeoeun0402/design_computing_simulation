@@ -13,6 +13,7 @@
 //   카메라 (FollowCamera): Play 시작 = 자유 이동. V 로봇 시점, F 로봇 추적, T 탑뷰 (같은 키 다시 = 자유 이동), C 순환
 //   자유 이동·탑뷰 카메라에서는 방향키가 카메라를 움직이므로 로봇 키보드 조종은 꺼지고, V/F 로 로봇 쪽으로 넘어가면 켜진다.
 //   P 관람객 일시정지, Enter 터치스크린 버튼
+//   (DCS 2026-11-30) 4 센서 소개 중에는 이 키들이 쉬고, 1~6 = 센서별 시나리오, 0 = 전체 보기, Esc = 센서 소개 끝 (SensorShowcase)
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -47,6 +48,8 @@ namespace ARILab
 
         void Update()
         {
+            // DCS 2026-11-30: 센서 소개(키 4) 중에는 숫자 키 = 센서 번호, Esc = 센서 소개 끝 → 여기 키는 잠시 쉼 (시나리오 완료 처리는 계속)
+            if (SensorShowcase.Active) { FinishDocentIfDone(); UpdateKeyboardOwner(); return; }
             if (InputCompat.Down(KeyCode.Alpha0) || InputCompat.Down(KeyCode.Keypad0)) SwitchRobot();
             if (InputCompat.Down(KeyCode.Alpha1) || InputCompat.Down(KeyCode.Keypad1))
             {
@@ -75,13 +78,18 @@ namespace ARILab
             }
             if (InputCompat.Down(KeyCode.Alpha9)) StopScenario();
             if (Mode == SimMode.Manual && InputCompat.Down(KeyCode.R) && Active != null) Active.ReturnToDock();
+            FinishDocentIfDone();
+            UpdateKeyboardOwner();
+        }
+
+        void FinishDocentIfDone()
+        {
             if (Mode == SimMode.Docent && docent != null && !docent.Running && docent.CurrentStep == DocentTour.Step.Done)
             {
                 LastMessage = "도슨트 투어 완료 → 수동 조작";
                 SetMode(SimMode.Manual);
                 ApplyControl();
             }
-            UpdateKeyboardOwner();
         }
 
         /// <summary>매 프레임: 방향키를 로봇이 쓸지 카메라가 쓸지, 머리 카메라는 선택 로봇만 렌더</summary>

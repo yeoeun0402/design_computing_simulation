@@ -73,8 +73,8 @@ namespace ARILab
         [Header("돌진 감지 (갑자기 빠르게 다가오는 사람 → 0.5 m 전에 미리 긴급 정지)")]
         [Tooltip("이 거리 안에서 다가오는 속도를 봄 m")]
         public float rushDistance = 2.2f;
-        [Tooltip("로봇 자기 속도를 뺀 사람의 접근 속도가 이 값 이상이면 돌진 m/s (보통 관람객 0.6~1.1)")]
-        public float rushSpeed = 1.4f;
+        [Tooltip("로봇 자기 속도를 뺀 사람의 접근 속도가 이 값 이상이면 돌진 m/s (보통 관람객 0.6~1.4 · 돌진 2.6 → 2026-11-30 1.4 에서 2.0 으로: 걷는 사람이 걸리지 않게)")]
+        public float rushSpeed = 2.0f;
         [Tooltip("돌진으로 멈춘 뒤 최소 정지 시간 s")]
         public float rushHoldTime = 1.5f;
 
@@ -106,7 +106,7 @@ namespace ARILab
         /// <summary>앞쪽 ±90° 가장 가까운 사람이 다가오는 속도 (로봇 속도 뺀 값, m/s)</summary>
         public float PersonApproachSpeed { get; private set; }
         public string EmergencyReason { get; private set; } = "";
-        float prevWide = float.PositiveInfinity, prevWideTime = -1f, closeSmooth, rushHold;
+        float prevWide = float.PositiveInfinity, prevWideTime = -1f, prevWideAng, closeSmooth, rushHold;
         public string Label { get; private set; } = "";
         public int TargetIndex { get { return idx; } }
         public int TargetCount { get { return pts.Count; } }
@@ -461,13 +461,17 @@ namespace ARILab
             for (int i = 0; i < n; i++)
                 if (sh[i] && sd[i] && Mathf.Abs(NavMath.WrapPi(sa[i] - center)) <= 90f * Mathf.Deg2Rad && sr[i] < wide) { wide = sr[i]; wideAng = sa[i] - center; }
             float now = Time.time;
-            if (!float.IsInfinity(wide) && !float.IsInfinity(prevWide) && now - prevWideTime > 1e-4f && now - prevWideTime < 0.25f && Mathf.Abs(prevWide - wide) < 0.6f)
+            // 같은 사람일 때만 (2026-11-30): 가장 가까운 사람이 다른 사람으로 바뀌면 거리가 툭 줄어 "빠르게 다가옴"으로 잘못 읽혔음
+            //   → 방향이 20° 넘게 바뀌었거나 사람이 낼 수 없는 속도(7 m/s 초과)로 줄었으면 이번 프레임은 속도 계산에서 뺌
+            float gap = now - prevWideTime;
+            bool sameOne = Mathf.Abs(NavMath.WrapPi(wideAng - prevWideAng)) < 20f * Mathf.Deg2Rad && Mathf.Abs(prevWide - wide) < Mathf.Min(0.6f, 7f * gap);
+            if (!float.IsInfinity(wide) && !float.IsInfinity(prevWide) && gap > 1e-4f && gap < 0.25f && sameOne)
             {
                 float closing = (prevWide - wide) / (now - prevWideTime);
                 closeSmooth = Mathf.Lerp(closeSmooth, closing, 0.35f);
             }
             else if (float.IsInfinity(wide)) closeSmooth = 0f;
-            prevWide = wide; prevWideTime = now;
+            prevWide = wide; prevWideTime = now; prevWideAng = wideAng;
             float own = drive != null ? Mathf.Abs(drive.CurrentLinear) * Mathf.Max(0f, Mathf.Cos(wideAng)) : 0f;
             PersonApproachSpeed = Mathf.Max(0f, closeSmooth - own);
             if (!EmergencyActive && wide < rushDistance && PersonApproachSpeed > rushSpeed)
