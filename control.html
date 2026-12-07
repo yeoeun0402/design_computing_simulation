@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>아리 조종 | 아리 관리</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="installation-map.js" defer></script>
+  <script src="docent-route.js" defer></script>
+  <script src="control.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="index.html"><span class="brand-mark">A</span> 아리 관리</a>
+    <nav aria-label="업무 메뉴">
+      <a href="index.html">전시 운영</a>
+      <a href="control.html" aria-current="page">아리 조종</a>
+    </nav>
+  </header>
+  <main>
+    <div class="page-heading">
+      <div><h1>아리 조종</h1><p>화면의 버튼이나 키보드 방향키를 누르는 동안 이동합니다.</p></div>
+      <div class="actions">
+        <label class="view-picker" id="control-mode-picker" hidden>조종 모드 <select id="control-mode"><option value="unity">Unity</option><option value="demo">모의 로봇</option></select></label>
+        <span id="connection" class="badge" role="status">Unity 상태 대기 중</span>
+        <button id="control-reconnect" type="button" hidden>다시 연결</button>
+      </div>
+    </div>
+    <div class="columns control-columns">
+      <section class="card" aria-labelledby="position-title">
+        <div class="card-heading">
+          <h2 id="position-title">로봇 위치</h2>
+          <label class="view-picker">조종 대상 <select id="robot"><option>ARI_1</option><option>ARI_2</option></select></label>
+        </div>
+        <div id="control-arena" class="arena">
+          <canvas id="control-map" role="img" aria-label="전시장 지도" hidden></canvas>
+          <div id="parked-marker" class="marker marker-idle" aria-hidden="true" hidden><span>▲</span><small></small></div>
+          <div id="marker" class="marker" aria-hidden="true" hidden><span>▲</span><small></small></div>
+        </div>
+        <ul id="control-map-legend" class="map-legend control-map-legend" aria-label="전시장 지도 범례" hidden>
+          <li class="map-robot">조종 로봇</li><li class="map-exhibit">작품</li><li class="map-wall">벽</li>
+          <li class="map-partition">가벽</li><li class="map-plinth">다이</li><li class="map-zone">진입 금지</li>
+          <li class="map-door">출입구</li><li class="map-waypoint">도크·집결 지점</li>
+        </ul>
+        <dl class="readings">
+          <div><dt>위치 (x, z)</dt><dd id="position"></dd></div>
+          <div><dt>방향</dt><dd id="heading"></dd></div>
+          <div><dt>배터리</dt><dd id="battery"></dd></div>
+          <div><dt>현재 활동</dt><dd id="activity" role="status"></dd></div>
+          <div><dt>투어 단계</dt><dd id="tour-step"></dd></div>
+          <div><dt>현재 작품</dt><dd id="current-exhibit"></dd></div>
+          <div><dt>LED</dt><dd id="led"></dd></div>
+          <div><dt>최근접 사람</dt><dd id="nearest-person"></dd></div>
+        </dl>
+      </section>
+      <section class="card" aria-labelledby="controls-title">
+        <div class="card-heading"><h2 id="controls-title">수동 조종</h2></div>
+        <div class="drive-pad" aria-label="이동 방향">
+          <button class="forward" data-drive="ArrowUp" type="button"><span aria-hidden="true">↑</span>전진</button>
+          <button class="left" data-drive="ArrowLeft" type="button"><span aria-hidden="true">←</span>좌회전</button>
+          <button class="back" data-drive="ArrowDown" type="button"><span aria-hidden="true">↓</span>후진</button>
+          <button class="right" data-drive="ArrowRight" type="button"><span aria-hidden="true">→</span>우회전</button>
+        </div>
+        <div class="safety-actions">
+          <button id="stop" class="danger" type="button">긴급 정지</button>
+          <button id="resume" type="button" disabled>정지 해제</button>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
