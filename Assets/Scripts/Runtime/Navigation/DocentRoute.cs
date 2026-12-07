@@ -47,10 +47,18 @@ namespace ARILab
         /// <summary>집결 위치 → 작품 1~N 해설 위치 → 출구 배웅 지점 구간별 경로 (벽 거리 clearance 선호)</summary>
         public static List<List<Vector3>> Compute(GridPlanner map, Vector3 start, List<Exhibit> exhibits, Vector3 exit, float clearance)
         {
+            var targets = new List<Vector3>();
+            foreach (var ex in exhibits) targets.Add(ex.PresenterPosition);
+            return ComputeFromStops(map, start, targets, exit, clearance);
+        }
+
+        public static List<List<Vector3>> ComputeFromStops(GridPlanner map, Vector3 start,
+            IReadOnlyList<Vector3> stops, Vector3 exit, float clearance)
+        {
             var legs = new List<List<Vector3>>();
             Vector3 from = NavMath.Flat(start);
-            var targets = new List<Vector3>();
-            foreach (var ex in exhibits) targets.Add(NavMath.Flat(ex.PresenterPosition));
+            var targets = new List<Vector3>(stops.Count + 1);
+            foreach (var stop in stops) targets.Add(NavMath.Flat(stop));
             targets.Add(NavMath.Flat(exit));
             foreach (var to in targets)
             {

@@ -11,7 +11,7 @@ namespace AriManagement
     [Serializable] public sealed class AriArea { public string id; public AriPoint[] footprint; }
     [Serializable] public sealed class AriPlacement
     {
-        public string exhibitId;
+        public string exhibitId, kind;
         public AriPoint position;
         public bool hasYaw;
         public float yawDeg;
@@ -30,7 +30,7 @@ namespace AriManagement
         public string mapId, units, axes;
         public AriPoint origin;
         public AriBounds bounds;
-        public AriWall[] walls;
+        public AriWall[] walls, doors;
         public AriArea[] plinths, noGoZones;
         public AriPlacement[] exhibitPlacements;
         public AriMapAnchor[] docks, gatheringPoints;

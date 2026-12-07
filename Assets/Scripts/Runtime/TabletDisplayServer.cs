@@ -175,7 +175,7 @@ namespace ARILab
 
         void OnGUI()
         {
-            if (!showAddress || listener == null || Viewers > 0 || Time.unscaledTime - startTime > 25f) return;
+            if (SimHUD.HideHint || !showAddress || listener == null || Viewers > 0 || Time.unscaledTime - startTime > 25f) return;
             var st = new GUIStyle(GUI.skin.box) { fontSize = 15, alignment = TextAnchor.MiddleCenter, richText = true };
             var f = ARIFonts.Korean; if (f != null) st.font = f;
             string t = "태블릿에서 열기:  <b>" + Url + "</b>   (같은 Wi-Fi)";

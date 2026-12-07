@@ -117,6 +117,7 @@ namespace ARILab
         public void StartDocent()
         {
             if (Active == null || docent == null) return;
+            ARILabAppConnection.ReleaseForTour();
             StopScenario();
             ScenarioRobot = Active;
             SetMode(SimMode.Docent);
@@ -146,6 +147,7 @@ namespace ARILab
         public void StartSituation()
         {
             if (Active == null || situation == null) return;
+            ARILabAppConnection.ReleaseForTour();
             StopScenario();
             ScenarioRobot = Active;
             SetMode(SimMode.Situation);

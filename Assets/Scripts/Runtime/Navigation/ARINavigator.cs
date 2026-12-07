@@ -302,8 +302,29 @@ namespace ARILab
         }
 
         // ============================================================ 매 물리 스텝
+        // Web commands use the same scan, people safety layer and clearance checks.
+        public void FilterAppCommand(ref float linear, ref float angular)
+        {
+            ReadScan();
+            if (n == 0) { linear = angular = 0f; return; }
+            bool reverse = linear < 0f;
+            float heading = reverse ? Mathf.PI : 0f;
+            float speed = Mathf.Abs(linear);
+            if (PeopleLayer(Time.fixedDeltaTime, ref heading, ref speed, reverse))
+            {
+                linear = angular = 0f;
+                return;
+            }
+            if (!reverse && ApfActive) angular = Mathf.Clamp(angular + turnGain * heading, -maxTurn, maxTurn);
+            float clearance = FreeDist(reverse ? Mathf.PI : 0f, robotRadius + 0.1f, personClearance);
+            float braking = drive.CurrentLinear * drive.CurrentLinear / (2f * Mathf.Max(0.1f, drive.linearAccel));
+            if (clearance <= 0.15f + braking) speed = 0f;
+            linear = reverse ? -speed : speed;
+        }
+
         void FixedUpdate()
         {
+            if (drive.AppControlActive || GetComponent<RobotController>()?.EmergencyLatched == true) return;
             if (CurrentMode == Mode.Idle || Done || Failed) { Surrounded = false; PeopleBlockedTime = 0f; UpdateLine(); return; }
             float dt = Time.fixedDeltaTime;
             ReadScan();

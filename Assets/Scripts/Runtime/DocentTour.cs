@@ -572,6 +572,11 @@ namespace ARILab
         {
             if (zoneRing != null && zoneRing.enabled != ARINavigator.ShowLines) zoneRing.enabled = ARINavigator.ShowLines;
             if (Robot == null || CurrentStep == Step.Idle || CurrentStep == Step.Done) return;
+            if (Robot.EmergencyLatched)
+            {
+                DetailLine = "앱 긴급 정지 · 정지 해제 후 이어갑니다";
+                return;
+            }
             if (legs == null || legs.Count == 0 || nav == null || group == null)
             {
                 // Play 중 스크립트 재컴파일(hot reload)로 내부 목록이 비었을 때 → 처음부터 다시

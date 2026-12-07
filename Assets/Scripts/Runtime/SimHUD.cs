@@ -52,6 +52,7 @@ namespace ARILab
             }
         }
         int styleSize = -1;
+        GUIStyle topViewButton;
         /// <summary>촬영 모드(CaptureDirector): 센서 인식 패널·3D 라벨만 그림</summary>
         public static bool CaptureMinimal;
         /// <summary>자동 촬영 중 "[H] 화면 정보 보이기" 안내를 숨김 (CaptureDirector)</summary>
@@ -86,6 +87,7 @@ namespace ARILab
             int fs = FontSize;
             styleSize = fs;
             var f = ARIFonts.Korean;
+            topViewButton = new GUIStyle(GUI.skin.button) { fontSize = fs };
             box = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.UpperLeft, fontSize = fs, wordWrap = true, richText = true, padding = new RectOffset(8, 8, 6, 6) };
             box.normal.textColor = Color.white;
             small = new GUIStyle(GUI.skin.label) { fontSize = fs - 1, richText = true };
@@ -96,7 +98,7 @@ namespace ARILab
             screenTitle.normal.textColor = Color.white;
             screenBody = new GUIStyle(GUI.skin.label) { fontSize = fs - 1, wordWrap = true, alignment = TextAnchor.UpperLeft };
             screenBody.normal.textColor = Color.white;
-            if (f != null) { box.font = f; small.font = f; hint.font = f; screenTitle.font = f; screenBody.font = f; }
+            if (f != null) { box.font = f; small.font = f; hint.font = f; screenTitle.font = f; screenBody.font = f; topViewButton.font = f; }
         }
 
         static string Hex(Color c) { return ColorUtility.ToHtmlStringRGB(c); }
@@ -140,6 +142,19 @@ namespace ARILab
                 float h = box.CalcHeight(new GUIContent(text), leftW);
                 GUI.Box(new Rect(margin, y, leftW, h), text, box);
                 y += h + 4f;
+            }
+            if (!HideHint && fc != null && fc.isActiveAndEnabled)
+            {
+                if (fc.mode == FollowCamera.Mode.TopDown)
+                {
+                    if (GUI.Button(new Rect(margin, y, 36f, 29f), "−", topViewButton)) fc.ZoomTopView(-1f);
+                    if (GUI.Button(new Rect(margin + 40f, y, 36f, 29f), "+", topViewButton)) fc.ZoomTopView(1f);
+                    if (GUI.Button(new Rect(margin + 80f, y, 104f, 29f), "전체 보기", topViewButton)) fc.ResetTopView();
+                    if (GUI.Button(new Rect(margin + 188f, y, 104f, 29f), "탑뷰 닫기", topViewButton)) fc.ToggleTopView();
+                }
+                else if (GUI.Button(new Rect(margin, y, 128f, 29f), "전시장 탑뷰", topViewButton))
+                    fc.ToggleTopView();
+                y += 33f;
             }
 
             // ---------------- 3D 화면 위 센서 라벨 (O)

@@ -34,7 +34,8 @@ namespace ARILab.EditorTools
         // Information ↔ Main: 도면에는 실선이 있지만 실제로는 라운지 · 서브디스플레이 옆(x 26.5, z 0~13.1)에 벽이 없는 개방형 (2026-11-25).
         //   false 면 예전처럼 막힌 벽
         static readonly bool OPEN_INFO_TO_MAIN = true;
-        const float INFO_MAIN_Z0 = 0f, INFO_MAIN_Z1 = Z_STATION_S;
+        static readonly float INFO_MAIN_Z0 = 0f;
+        const float INFO_MAIN_Z1 = Z_STATION_S;
         // 조각상(네페르티티) 다이 바닥 중심. 2026-11-05: (47, 13) → (52, 21) 6번(칸딘스키) 바로 아래, 사방이 빈 곳.
         //   관람 둘레(다이 + 2.5 m = 3.1 m) 밖으로 동대각 가벽 1.1 m · 6번 관람 영역 0.8 m · 나머지 4 m 이상 여유
         static readonly Vector3 SculptureFloor = new Vector3(52f, 0f, 21f);

@@ -60,7 +60,7 @@ namespace ARILab
             if (fc != null) fc.enabled = false;
             cam.orthographic = true;
             float aspect = Screen.width / (float)Mathf.Max(1, Screen.height);
-            cam.orthographicSize = Mathf.Max(area.size.z * 0.5f, area.size.x * 0.5f / aspect);
+            cam.orthographicSize = FollowCamera.FitTopBounds(area, aspect);
             cam.farClipPlane = 200f; cam.nearClipPlane = 0.3f;
             Vector3 c = area.center;
             wantPos = () => new Vector3(c.x, 70f, c.z);
@@ -265,7 +265,9 @@ namespace ARILab
         static string Hx(Color c) { return "#" + ColorUtility.ToHtmlStringRGB(c); }
 
         // ============================================================ ① 탑뷰 이동 경로 사진
-        List<Shot> PathShots()
+        const string CleanExhibitionTopView = "topview_exhibition_pink_approach";
+
+        List<Shot> PathShots(bool cleanPlan)
         {
             var L = new List<Shot>();
             var d = sel.docent;
@@ -274,7 +276,8 @@ namespace ARILab
             // ---- 1. 계획 경로
             L.Add(new Shot
             {
-                name = "topview1_route_plan", width = W, height = H, photo = true, settle = 1.5f, inset = false, legend = true,
+                name = cleanPlan ? CleanExhibitionTopView : "topview1_route_plan", width = W, height = H,
+                photo = true, settle = 1.5f, inset = false, legend = !cleanPlan, noText = cleanPlan,
                 title = "탑뷰 ① 도슨트 계획 경로 — 도크 → 집결 → 작품 순서대로 → 배웅 → 도크",
                 setup = () =>
                 {
@@ -293,11 +296,20 @@ namespace ARILab
                     {
                         var toGather = map.PlanClear(dockPos, ExhibitionLayout.GatherRobotPosition, 2f, 4f);
                         toGather.Insert(0, NavMath.Flat(dockPos));
-                        var back = map.PlanClear(legs[legs.Count - 1][legs[legs.Count - 1].Count - 1], dockPos, 2f, 4f);
-                        back.Insert(0, legs[legs.Count - 1][legs[legs.Count - 1].Count - 1]);
-                        Poly(toGather, ColApproach, 0.24f, OverY); Arrows(toGather, ColApproach, 0.24f, OverY + 0.2f);
-                        Poly(back, ColReturn, 0.24f, OverY + 0.05f); Arrows(back, ColReturn, 0.24f, OverY + 0.25f);
-                        all.AddRange(toGather); all.AddRange(back);
+                        Color approachColor = cleanPlan ? new Color(1f, 0.16f, 0.62f) : ColApproach;
+                        Poly(toGather, approachColor, 0.24f, OverY);
+                        Arrows(toGather, approachColor, 0.24f, OverY + 0.2f);
+                        all.AddRange(toGather);
+                        if (!cleanPlan)
+                        {
+                            var finalLeg = legs[legs.Count - 1];
+                            Vector3 approachToDock = finalLeg[finalLeg.Count - 1];
+                            var back = map.PlanClear(approachToDock, dockPos, 2f, 4f);
+                            back.Insert(0, approachToDock);
+                            Poly(back, ColReturn, 0.24f, OverY + 0.05f);
+                            Arrows(back, ColReturn, 0.24f, OverY + 0.25f);
+                            all.AddRange(back);
+                        }
                         foreach (var leg in legs)
                         {
                             Poly(leg, ColTour, 0.28f, OverY + 0.1f); Arrows(leg, ColTour, 0.28f, OverY + 0.3f);
@@ -309,14 +321,16 @@ namespace ARILab
                         DiscAt(ex.PresenterPosition, 0.75f, new Color(0.15f, 0.45f, 0.95f), OverY + 0.4f);   // 로봇 해설 위치
                         all.Add(ex.ArtCenter);
                     }
-                    MapMarks();
+                    MapMarks(exhibits: !cleanPlan);
                     all.Add(dockPos); all.Add(ExhibitionLayout.GatherZoneCenter);
-                    TopOrtho(BoundsOf(all, 3.5f));
+                    TopOrtho(cleanPlan ? FollowCamera.ExhibitionTopBounds : BoundsOf(all, 3.5f));
                     legendText = "<color=" + Hx(ColApproach) + ">━</color> 도크 → 집결   <color=" + Hx(ColTour) + ">━</color> 투어 경로 (흰 점 = waypoint)   <color=" + Hx(ColReturn) + ">━</color> 배웅 뒤 도크로\n" +
                                  "<color=#2673F2>●</color> 로봇 해설 위치   <b>숫자</b> 작품 번호   방문 순서 " + VisitOrderText();
                 },
                 cleanup = () => { EndOrtho(); ClearOverlay(); },
             });
+
+            if (cleanPlan) return L;
 
             // ---- 2. 실제 이동 궤적 (투어 한 바퀴)
             L.Add(new Shot
