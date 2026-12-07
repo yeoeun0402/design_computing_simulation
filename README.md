@@ -15,7 +15,7 @@ python server.py
 
 ## Unity 연결
 
-Unity 프로젝트는 [데스크탑 인수인계 브랜치](https://github.com/yeoeun0402/design_computing_simulation/tree/codex/ari-desktop-handoff)에서 받습니다. 이 앱 브랜치의 저장소 루트에서 아래 경로를 실제 Unity 프로젝트 폴더로 바꿔 실행합니다.
+Unity 프로젝트는 [데스크탑 인수인계 브랜치](https://github.com/yeoeun0402/design_computing_simulation/tree/ari-desktop-handoff)에서 받습니다. 이 앱 브랜치의 저장소 루트에서 아래 경로를 실제 Unity 프로젝트 폴더로 바꿔 실행합니다.
 
 ```powershell
 python setup_unity.py --unity-project 'C:\UnityProjects\ARI-GitHub'
