@@ -46,7 +46,12 @@ namespace ARILab
         void OnEnable() { if (!All.Contains(this)) All.Add(this); }
         void OnDisable() { All.Remove(this); }
 
+        public bool AppControlActive { get; set; }
+
         Rigidbody rb;
+        RobotController controller;
+        float appLinear, appAngular;
+        double lastAppCommand = double.NegativeInfinity;
         Transform leftWheel, rightWheel;
         float cmdV, cmdW;
         float lastCmdTime = -100f;
@@ -57,6 +62,7 @@ namespace ARILab
         void Awake()
         {
             rb = GetComponent<Rigidbody>();
+            controller = GetComponent<RobotController>();
             rb.isKinematic = true;
             rb.useGravity = false;
             rb.interpolation = RigidbodyInterpolation.Interpolate;
@@ -72,6 +78,21 @@ namespace ARILab
             cmdV = v;
             cmdW = w;
             lastCmdTime = Time.time;
+        }
+
+        public void SetAppCommand(float linear, float angular)
+        {
+            appLinear = linear;
+            appAngular = angular;
+            lastAppCommand = Time.realtimeSinceStartupAsDouble;
+        }
+
+        public void StopImmediately()
+        {
+            CurrentLinear = CurrentAngular = LeftWheelOmega = RightWheelOmega = 0f;
+            cmdV = cmdW = appLinear = appAngular = 0f;
+            lastCmdTime = -100f;
+            lastAppCommand = double.NegativeInfinity;
         }
 
         public void ResetPose()
@@ -103,8 +124,23 @@ namespace ARILab
         void FixedUpdate()
         {
             float dt = Time.fixedDeltaTime;
+            if (controller != null && controller.EmergencyLatched)
+            {
+                StopImmediately();
+                return;
+            }
             float targetV, targetW;
-            if (ManualOverride)
+            if (AppControlActive)
+            {
+                if (Time.realtimeSinceStartupAsDouble - lastAppCommand >= 0.25)
+                {
+                    StopImmediately();
+                    return;
+                }
+                targetV = appLinear;
+                targetW = appAngular;
+            }
+            else if (ManualOverride)
             {
                 targetV = manualV * maxLinearSpeed * (manualV > 0f ? manualForwardScale : 1f);
                 targetW = manualW * maxAngularSpeed;

@@ -85,9 +85,9 @@ namespace AriManagement
             if (request.proposedStops != null && request.proposedStops.Length != 0 && request.proposedStops.Length != request.works.Length)
                 throw new FormatException("Proposed stops must include every work in visit order.");
 
-            var placements = new HashSet<string>();
+            var placements = new Dictionary<string, AriPlacement>();
             foreach (var placement in request.map.exhibitPlacements ?? Array.Empty<AriPlacement>())
-                if (placement == null || placement.position == null || string.IsNullOrWhiteSpace(placement.exhibitId) || !placements.Add(placement.exhibitId))
+                if (placement == null || placement.position == null || string.IsNullOrWhiteSpace(placement.exhibitId) || !placements.TryAdd(placement.exhibitId, placement))
                     throw new FormatException("Invalid installation exhibit placements.");
             var workIds = new HashSet<string>();
             var orders = new HashSet<int>();
@@ -98,9 +98,13 @@ namespace AriManagement
                 var binding = request.bindings[i];
                 if (work == null || string.IsNullOrWhiteSpace(work.id) || !workIds.Add(work.id) ||
                     binding == null || binding.exhibitId != work.id || request.visitOrder[i] != work.id ||
-                    binding.unityOrder < 1 || !orders.Add(binding.unityOrder) ||
-                    !placements.Contains(binding.installationExhibitId) || !usedPlacements.Add(binding.installationExhibitId))
+                    binding.unityOrder < 0 || (binding.unityOrder > 0 && !orders.Add(binding.unityOrder)) ||
+                    string.IsNullOrEmpty(binding.installationExhibitId) || !placements.ContainsKey(binding.installationExhibitId) || !usedPlacements.Add(binding.installationExhibitId))
                     throw new FormatException("Duplicate or missing work mapping in the planning request.");
+                var placement = placements[binding.installationExhibitId];
+                if ((binding.unityOrder == 0 || request.placementOrientation == "installation-front-required") &&
+                    (!placement.hasYaw || !Finite(placement.yawDeg)))
+                    throw new FormatException("설치 맵에 작품 " + work.id + "의 정면 방향이 필요합니다.");
                 if (request.proposedStops?.Length > 0)
                 {
                     var proposed = request.proposedStops[i];
@@ -131,6 +135,8 @@ namespace AriManagement
                 if (stop == null || stop.exhibitId != request.visitOrder[i] || stop.unityOrder != request.bindings[i].unityOrder ||
                     !InsideMap(request.map, stop.x, stop.z) || !Finite(stop.yawDeg) || stop.yawDeg < 0 || stop.yawDeg >= 360)
                     throw new FormatException("Invalid planned stop.");
+                if (requireReachable && stop.stopCellBlocked)
+                    throw new FormatException("해설 위치가 막혀 있습니다. " + stop.exhibitId + "의 위치를 다시 계산하세요.");
                 if (request.proposedStops?.Length > 0)
                 {
                     var proposed = request.proposedStops[i];
@@ -155,6 +161,12 @@ namespace AriManagement
         public static AriApprovedPlan LoadApproved(string path, string appliedSceneName, string appliedSceneRevision)
         {
             var approved = JsonUtility.FromJson<AriApprovedPlan>(File.ReadAllText(path));
+            ValidateApproved(approved, appliedSceneName, appliedSceneRevision);
+            return approved;
+        }
+
+        public static void ValidateApproved(AriApprovedPlan approved, string appliedSceneName, string appliedSceneRevision)
+        {
             if (approved?.format != "ari-exhibition-plan-approved-v1" || approved.request == null ||
                 approved.exhibitionId != approved.request.exhibitionId)
                 throw new FormatException("Invalid approved exhibition plan.");
@@ -164,7 +176,6 @@ namespace AriManagement
             if (string.IsNullOrWhiteSpace(appliedSceneName) || string.IsNullOrWhiteSpace(appliedSceneRevision) ||
                 approved.result.scene.name != appliedSceneName || approved.result.scene.revision != appliedSceneRevision)
                 throw new FormatException("The approved route belongs to a different applied installation layout.");
-            return approved;
         }
 
         private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);

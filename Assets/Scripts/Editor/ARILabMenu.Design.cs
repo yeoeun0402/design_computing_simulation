@@ -32,9 +32,6 @@ namespace ARILab.EditorTools
         // ------------------------------------------------------------------ 디자인 치수
         const float CEIL_H = 5.5f;             // 실내 천장 (= 유리 홀 외벽 높이)
         const float BRICK_H = 6.8f;            // 왼쪽 벽돌 매스 (유리 홀보다 1.3 m 높게)
-        const float LOBBY_GLASS_X0 = 1.0f;     // 벽돌 쪽 유리 개구부 시작 (로비 창 1.0~6.5 + 출입구 6.5~14.5)
-        const float LOBBY_GLASS_TOP = 4.35f;   // 개구부 높이 (그 위는 벽돌 인방)
-        const float EAST_GLASS_Z1 = 16.0f;     // 동쪽 벽 유리 구간 z 0~16
         const float MULLION_STEP = 1.5f;       // 커튼월 멀리언 간격
         const float SHUTTER_SENSOR_R = 5.0f, STORAGE_DOOR_SENSOR_R = 3.6f;   // 로봇이 이 거리 안이면 문이 열림
 
@@ -159,7 +156,7 @@ namespace ARILab.EditorTools
                 if (ti == null) continue;
                 bool normal = p.Contains("_N.");
                 bool leaves = p.Contains("Leaves");
-                bool clamp = p.Contains("Scallop") || p.Contains("LobbyArt") || p.Contains("Glow") || leaves;
+                bool clamp = p.Contains("Scallop") || p.Contains("LobbyArt") || p.Contains("SubDisplay") || p.Contains("Glow") || leaves;
                 bool changed = false;
                 if (normal && ti.textureType != TextureImporterType.NormalMap) { ti.textureType = TextureImporterType.NormalMap; changed = true; }
                 if (leaves && (!ti.alphaIsTransparency || !ti.mipMapsPreserveCoverage))
@@ -241,7 +238,6 @@ namespace ARILab.EditorTools
 
         // 이름이 ARI_D_ 로 시작하는 재질은 메뉴 8 이 금속 · 광택값을 덮어쓰지 않는다
         static Material MatBrick() { return DMat("D_Brick", "ARI_Brick.jpg", Color.white, 0.1f, 0f, new Vector2(1.125f, 1.2f), "ARI_Brick_N.png", 0.8f); }
-        static Material MatConcExt() { return DMat("D_ConcreteExt", "ARI_Concrete.jpg", new Color(0.9f, 0.9f, 0.88f), 0.12f, 0f, new Vector2(4f, 4f)); }
         static Material MatWoodMain() { return DMat("D_WoodMain", "ARI_WoodPlanks.jpg", Color.white, 0.42f, 0f, new Vector2(2.4f, 2.4f)); }
         static Material MatWoodInfo() { return DMat("D_WoodInfo", "ARI_WoodPlanks.jpg", new Color(1.0f, 0.86f, 0.72f), 0.36f, 0f, new Vector2(2.4f, 2.4f)); }
         static Material MatConcStation() { return DMat("D_ConcreteStation", "ARI_Concrete.jpg", new Color(0.80f, 0.81f, 0.83f), 0.64f, 0f, new Vector2(4f, 4f)); }
@@ -463,15 +459,15 @@ namespace ARILab.EditorTools
         }
 
         /// <summary>바닥~천장 유리 커튼월 (하부 틀 · 유리 · 상부 틀 · 멀리언). 유리는 그림자를 만들지 않음 → 햇빛이 들어옴</summary>
-        static void CurtainWall(string name, Transform parent, Vector2 a, Vector2 b, Vector2 inward, int obs)
+        static void CurtainWall(string name, Transform parent, Vector2 a, Vector2 b, Vector2 inward, int obs, float height = OUTER_H, float spacing = MULLION_STEP)
         {
             var g = new GameObject(name).transform;
             g.SetParent(parent, false);
             var frame = M("frameBlack", C_Black, 0.4f, 0.3f);
             WallBox("Sill", g, a, b, OUTER_T, 0f, 0.15f, frame, obs);
-            NoShadow(WallBox("Glass", g, a, b, 0.03f, 0.15f, OUTER_H - 0.35f, MGlass(), obs));
-            WallBox("Transom", g, a, b, OUTER_T, OUTER_H - 0.35f, OUTER_H, frame, obs);
-            Mullions(g, a, b, inward, 0f, OUTER_H, MULLION_STEP, obs);
+            NoShadow(WallBox("Glass", g, a, b, 0.03f, 0.15f, height - 0.18f, MGlass(), obs));
+            WallBox("Transom", g, a, b, OUTER_T, height - 0.18f, height, frame, obs);
+            Mullions(g, a, b, inward, 0f, height, spacing, obs);
         }
 
         /// <summary>벽돌 매스의 유리 개구부 (로비 창)</summary>
@@ -487,7 +483,7 @@ namespace ARILab.EditorTools
             Mullions(g, a, b, Vector2.up, 0f, top, 1.4f, obs);
         }
 
-        /// <summary>출입구 8 m: 기둥 · 상부 틀 · 위쪽 유리(top 까지) · 열린 자동문 · 매트</summary>
+        /// <summary>출입구: 기둥 · 상부 틀 · 위쪽 유리(top 까지) · 열린 자동문 · 매트</summary>
         static void EntranceFrame(string name, Transform parent, float x0, float x1, float top)
         {
             var g = new GameObject(name).transform;
@@ -501,8 +497,15 @@ namespace ARILab.EditorTools
             Box("Head", g, new Vector3((x0 + x1) * 0.5f, top - headH * 0.5f, 0f), new Vector3(x1 - x0, headH, OUTER_T), frame, 0, false);
             Mullions(g, new Vector2(x0, 0f), new Vector2(x1, 0f), Vector2.up, 3.0f, top, 1.6f, 0, false);
             // 열린 자동문 (양옆으로 밀려 있음, 충돌 없음)
-            NoShadow(Box("SlidingDoor_W", g, new Vector3(x0 + 0.9f, 1.3f, -0.12f), new Vector3(1.6f, 2.6f, 0.03f), MGlass(), 0, false));
-            NoShadow(Box("SlidingDoor_E", g, new Vector3(x1 - 0.9f, 1.3f, -0.12f), new Vector3(1.6f, 2.6f, 0.03f), MGlass(), 0, false));
+            float leafWidth = Mathf.Min(1.6f, (x1 - x0) * 0.28f);
+            foreach (int side in new[] { -1, 1 })
+            {
+                float x = side < 0 ? x0 + leafWidth * 0.5f : x1 - leafWidth * 0.5f;
+                NoShadow(Box("SlidingDoor_" + side, g, new Vector3(x, 1.30f, -0.12f), new Vector3(leafWidth, 2.58f, 0.03f), MGlass(), 0, false));
+                foreach (int edge in new[] { -1, 1 })
+                    Deco("DoorStile", g, new Vector3(x + edge * leafWidth * 0.5f, 1.3f, -0.12f), new Vector3(0.045f, 2.6f, 0.065f), frame);
+                Deco("DoorTopRail", g, new Vector3(x, 2.60f, -0.12f), new Vector3(leafWidth, 0.055f, 0.065f), frame);
+            }
             Patch("EntranceMat", g, x0 + 0.3f, OUTER_T * 0.5f + 0.05f, x1 - 0.3f, 1.8f, M("mat", new Color(0.22f, 0.22f, 0.23f), 0.05f), 0.008f);
         }
 
@@ -539,9 +542,7 @@ namespace ARILab.EditorTools
             var soil = M("D_Soil", new Color(0.17f, 0.13f, 0.10f), 0.05f);
             var h1 = M("D_Hedge", new Color(0.20f, 0.30f, 0.15f), 0.08f);
             var h2 = M("D_Hedge2", new Color(0.30f, 0.37f, 0.17f), 0.08f);
-            var beds = new[] { new Vector2(-6.9f, ENT_L0 - 0.6f), new Vector2(ENT_L1 + 0.6f, ENT_R0 - 0.6f), new Vector2(ENT_R1 + 0.6f, W + 0.2f) };
-            for (int i = 0; i < beds.Length; i++)
-                PlantingBed("Planting_S" + i, ext, new Vector2(beds[i].x, -1.55f), new Vector2(beds[i].y, -0.45f), curb, soil, h1, h2, 31 + i);
+            BuildGallerySouthPlanting(ext);
             PlantingBed("Planting_E", ext, new Vector2(W + 0.45f, 0.6f), new Vector2(W + 1.45f, D - 0.6f), curb, soil, h1, h2, 41);
             // 노란 은행나무 가로수 (유리 너머로 보임). 콜라이더 없음
             var bark = M("D_Bark", new Color(0.24f, 0.19f, 0.15f), 0.15f);
@@ -673,16 +674,12 @@ namespace ARILab.EditorTools
             FloorLabel("ROBOT STATION", zones, 7f, 17.6f, 0.08f, txt);
             FloorLabel("INFORMATION", zones, 5f, 7.5f, 0.07f, txt);
             FloorLabel("MAIN DISPLAY ZONE", zones, 46.5f, 32.2f, 0.10f, txt);
-            // 서브 디스플레이 · 라운지
-            Outline("Zone_SubDisplay", zones, 16f, 7.6f, SPLIT - INNER_T * 0.5f, Z_STATION_S - INNER_T * 0.5f, M("subdisp", new Color(0.70f, 0.60f, 0.95f)));
-            FloorLabel("SUB DISPLAY", zones, 21.2f, 8.1f, 0.05f, new Color(0.45f, 0.38f, 0.7f));
+            // 라운지
             Outline("Zone_Lounge", zones, 16f, OUTER_T * 0.5f, SPLIT - INNER_T * 0.5f, 5.1f, M("lounge", new Color(1f, 0.78f, 0.45f)));
             FloorLabel("LOUNGE", zones, 21.2f, 4.7f, 0.05f, new Color(0.7f, 0.5f, 0.2f));
             // 비워 둘 구역: 출입구 앞 8 x 5 m (빨강) · 셔터 앞뒤 6 x 3 m · 창고 문 앞 2.85 x 3.5 m (노란 안전선)
-            var kc = M("keepClear", C_KeepClear);
+            BuildGalleryEntryZones(zones);
             var yl = MatYellow();
-            Outline("KeepClear_EntranceLeft", zones, ENT_L0, OUTER_T * 0.5f, ENT_L1, 5f, kc, 0.06f);
-            Outline("KeepClear_EntranceRight", zones, ENT_R0, OUTER_T * 0.5f, ENT_R1, 5f, kc, 0.06f);
             Outline("KeepClear_Shutter_Station", zones, SHUTTER_X0, Z_STATION_N - 3f, SHUTTER_X1, Z_STATION_N - INNER_T * 0.5f, yl, 0.08f);
             Outline("KeepClear_Shutter_Storage", zones, SHUTTER_X0, Z_STATION_N + INNER_T * 0.5f, SHUTTER_X1, Z_STATION_N + 3f, yl, 0.08f);
             Outline("KeepClear_StorageDoor", zones, SPLIT - INNER_T * 0.5f - 2.85f, 22.9f, SPLIT - INNER_T * 0.5f, 26.4f, yl, 0.08f);
@@ -696,30 +693,11 @@ namespace ARILab.EditorTools
         {
             var shell = new GameObject("Building").transform;
             var brick = MatBrick();
-            var conc = MatConcExt();
-            // ---- 남쪽 왼쪽: 벽돌 매스 (기둥 0~1 m · 유리 개구부 1~14.5 m · 벽돌 14.5~26.5 m)
-            OuterWall("Wall_S_Pier", shell, new Vector2(0f, 0f), new Vector2(LOBBY_GLASS_X0, 0f), Vector2.up, brick, obs, 0f, BRICK_H);
-            GlassBay("LobbyWindow", shell, LOBBY_GLASS_X0, ENT_L0, LOBBY_GLASS_TOP, obs);
-            EntranceFrame("Entrance_Left", shell, ENT_L0, ENT_L1, LOBBY_GLASS_TOP);
-            OuterWall("Wall_S_Lintel", shell, new Vector2(LOBBY_GLASS_X0, 0f), new Vector2(ENT_L1, 0f), Vector2.up, brick, obs, LOBBY_GLASS_TOP, BRICK_H, false);
-            OuterWall("Wall_S_Info2", shell, new Vector2(ENT_L1, 0f), new Vector2(SPLIT, 0f), Vector2.up, brick, obs, 0f, BRICK_H);
-            // ---- 남쪽 오른쪽: 길고 낮은 유리 커튼월 + 통합 주출입구
-            CurtainWall("CurtainWall_S1", shell, new Vector2(SPLIT, 0f), new Vector2(ENT_R0, 0f), Vector2.up, obs);
-            EntranceFrame("Entrance_Right", shell, ENT_R0, ENT_R1, CEIL_H);
-            CurtainWall("CurtainWall_S2", shell, new Vector2(ENT_R1, 0f), new Vector2(W, 0f), Vector2.up, obs);
+            BuildGalleryFacade(shell, obs);
             // ---- 북쪽
             OuterWall("Wall_N_Left", shell, new Vector2(0f, D), new Vector2(SPLIT, D), Vector2.down, brick, obs, 0f, BRICK_H);
-            OuterWall("Wall_N_Main", shell, new Vector2(SPLIT, D), new Vector2(W, D), Vector2.down, conc, obs, 0f, OUTER_H);
-            // ---- 동쪽: 남쪽 16 m 유리 (가로수가 보임) + 콘크리트
-            CurtainWall("CurtainWall_E", shell, new Vector2(W, 0f), new Vector2(W, EAST_GLASS_Z1), Vector2.left, obs);
-            OuterWall("Wall_E", shell, new Vector2(W, EAST_GLASS_Z1), new Vector2(W, D), Vector2.left, conc, obs, 0f, OUTER_H);
-            Box("Corner_SE", shell, new Vector3(W, OUTER_H * 0.5f, 0f), new Vector3(0.36f, OUTER_H, 0.36f), M("frameBlack", C_Black, 0.4f, 0.3f), obs);
-            // ---- 서쪽 (부속실 문 2곳: z 2.6~3.8, 11.0~12.2)
-            OuterWall("Wall_W_1", shell, new Vector2(0f, 0f), new Vector2(0f, 2.6f), Vector2.right, brick, obs, 0f, BRICK_H);
-            OuterWall("Wall_W_2", shell, new Vector2(0f, 3.8f), new Vector2(0f, 11.0f), Vector2.right, brick, obs, 0f, BRICK_H);
-            OuterWall("Wall_W_3", shell, new Vector2(0f, 12.2f), new Vector2(0f, D), Vector2.right, brick, obs, 0f, BRICK_H);
-            OuterWall("Wall_W_Header1", shell, new Vector2(0f, 2.6f), new Vector2(0f, 3.8f), Vector2.right, brick, obs, 2.2f, BRICK_H);
-            OuterWall("Wall_W_Header2", shell, new Vector2(0f, 11.0f), new Vector2(0f, 12.2f), Vector2.right, brick, obs, 2.2f, BRICK_H);
+            OuterWall("Wall_N_Main", shell, new Vector2(SPLIT, D), new Vector2(W, D), Vector2.down, brick, obs, 0f, OUTER_H);
+            BuildLobbyRestroomWall(shell, obs);
             // ---- 유리 홀 지붕 위로 보이는 벽돌 매스 동쪽 면 · 갓돌 · 유리 홀 상부 검은 띠
             TWall("BrickMass_EastParapet", shell, new Vector2(SPLIT, 0f), new Vector2(SPLIT, D), INNER_T + 0.1f, CEIL_H, BRICK_H, brick, 0, false);
             var cap = M("D_Coping", new Color(0.55f, 0.53f, 0.50f), 0.3f);
@@ -728,7 +706,6 @@ namespace ARILab.EditorTools
             Deco("Coping_W", shell, new Vector3(0f, BRICK_H + 0.04f, D * 0.5f), new Vector3(OUTER_T + 0.1f, 0.08f, D + 0.1f), cap);
             Deco("Coping_E", shell, new Vector3(SPLIT, BRICK_H + 0.04f, D * 0.5f), new Vector3(INNER_T + 0.2f, 0.08f, D + 0.1f), cap);
             var black = M("frameBlack", C_Black, 0.4f, 0.3f);
-            Deco("Fascia_S", shell, new Vector3((SPLIT + W) * 0.5f, OUTER_H + 0.2f, -0.05f), new Vector3(W - SPLIT, 0.4f, OUTER_T + 0.2f), black);
             Deco("Fascia_E", shell, new Vector3(W + 0.05f, OUTER_H + 0.2f, D * 0.5f), new Vector3(OUTER_T + 0.2f, 0.4f, D), black);
             Deco("Fascia_N", shell, new Vector3((SPLIT + W) * 0.5f, OUTER_H + 0.2f, D), new Vector3(W - SPLIT, 0.4f, OUTER_T + 0.1f), cap);
             BuildAnnex(shell, obs);
@@ -742,18 +719,20 @@ namespace ARILab.EditorTools
             g.SetParent(shell, false);
             var brick = MatBrick();
             float x0 = -6.6f;
-            OuterWall("Annex_W", g, new Vector2(x0, 0f), new Vector2(x0, Z_STATION_S), Vector2.right, brick, obs, 0f, OUTER_H);
-            OuterWall("Annex_S", g, new Vector2(x0, 0f), new Vector2(0f, 0f), Vector2.up, brick, obs, 0f, OUTER_H);
-            OuterWall("Annex_N", g, new Vector2(x0, Z_STATION_S), new Vector2(0f, Z_STATION_S), Vector2.down, brick, obs, 0f, OUTER_H);
-            InnerWall("Annex_Wall_1", g, new Vector2(x0, 4.6f), new Vector2(0f, 4.6f), obs);
-            InnerWall("Annex_Wall_2", g, new Vector2(x0, 8.3f), new Vector2(0f, 8.3f), obs);
-            Box("Utility_Box", g, new Vector3(-1.55f, 1.5f, 6.45f), new Vector3(3.0f, 3.0f, 2.9f), M("D_WallAnnex", new Color(0.88f, 0.89f, 0.90f), 0.3f), obs);
+            OuterWall("Annex_W", g, new Vector2(x0, 0f), new Vector2(x0, Z_STATION_S), Vector2.right, brick, obs, 0f, AnnexRoofHeight);
+            OuterWall("Annex_S", g, new Vector2(x0, 0f), new Vector2(0f, 0f), Vector2.up, brick, obs, 0f, AnnexRoofHeight);
+            OuterWall("Annex_N", g, new Vector2(x0, Z_STATION_S), new Vector2(0f, Z_STATION_S), Vector2.down, brick, obs, 0f, AnnexRoofHeight);
+            foreach (float z in new[] { 4.6f, 8.3f })
+            {
+                InnerWall("Annex_Partition_W", g, new Vector2(x0, z), new Vector2(-3.15f, z), obs, 0f, AnnexRoofHeight);
+                InnerWall("Annex_Partition_E", g, new Vector2(-1.8f, z), new Vector2(0f, z), obs, 0f, AnnexRoofHeight);
+                InnerWall("Annex_DoorHeader", g, new Vector2(-3.15f, z), new Vector2(-1.8f, z), obs, 2.15f, AnnexRoofHeight, false);
+            }
+            Box("Utility_Box", g, new Vector3(-5.18f, 1.5f, 6.45f), new Vector3(2.10f, 3.0f, 2.9f), M("D_WallAnnex", new Color(0.88f, 0.89f, 0.90f), 0.3f), obs);
             Patch("Annex_Floor", g, x0, 0f, 0f, Z_STATION_S, M("tile", new Color(0.72f, 0.76f, 0.78f), 0.5f), 0.002f);
             FloorLabel("RESTROOM", g, -3.3f, 2.3f, 0.05f, new Color(0.3f, 0.3f, 0.35f));
             FloorLabel("RESTROOM", g, -3.3f, 10.7f, 0.05f, new Color(0.3f, 0.3f, 0.35f));
-            FloorLabel("UTILITY", g, -4.8f, 6.45f, 0.04f, new Color(0.3f, 0.3f, 0.35f));
-            DoorLeaf("Door_Restroom_S", g, new Vector3(-OUTER_T * 0.5f, 0f, 3.8f), Vector3.left, 1.2f);
-            DoorLeaf("Door_Restroom_N", g, new Vector3(-OUTER_T * 0.5f, 0f, 12.2f), Vector3.left, 1.2f);
+            FloorLabel("UTILITY", g, -3.76f, 6.45f, 0.04f, new Color(0.3f, 0.3f, 0.35f));
         }
 
         // ================================================================== 내벽 · 셔터 · 문
@@ -855,50 +834,9 @@ namespace ARILab.EditorTools
             desk.SetParent(g, false);
             StoneCounter("Desk_Long", desk, new Vector3(10.25f, 0f, 9.2f), new Vector2(4.5f, 0.8f), obs);
             StoneCounter("Desk_Short", desk, new Vector3(12.1f, 0f, 10.4f), new Vector2(0.8f, 1.6f), obs);
-            // ---- YONSEI EXHIBITION 입체 레터링 (북쪽 벽, 카운터 뒤)
-            float wz = Z_STATION_S - INNER_T * 0.5f - 0.016f;   // 베이지 마감면
-            Lettering3D(g, new Vector3(9.5f, 3.22f, wz), Vector3.back, "YONSEI", 0.085f);
-            Lettering3D(g, new Vector3(9.5f, 2.70f, wz), Vector3.back, "E X H I B I T I O N", 0.03f);
-            // ---- 서쪽 벽 작품 3점 + 캡션
-            var art = new GameObject("LobbyArt").transform;
-            art.SetParent(g, false);
-            float wx = OUTER_T * 0.5f + 0.016f;
-            string[] titles = { "Rhythm of Earth I", "Rhythm of Earth II", "Rhythm of Earth III" };
-            float[] az = { 5.0f, 7.4f, 9.8f };
-            for (int i = 0; i < 3; i++) LobbyPainting(art, "LobbyArt_" + (i + 1), wx, az[i], new Vector2(0.9f, 1.125f), "ARI_LobbyArt_" + (i + 1) + ".jpg", titles[i]);
-            // ---- 액센트 조명 (작품 3점 · 레터링)
-            var lights = new GameObject("AccentLights").transform;
-            lights.SetParent(g, false);
-            for (int i = 0; i < 3; i++) AccentSpot(lights, "Spot_LobbyArt_" + (i + 1), new Vector3(1.9f, CEIL_H - 0.3f, az[i]), new Vector3(wx, 1.6f, az[i]), 36f, 2.6f, 6.5f);
-            AccentSpot(lights, "Spot_Lettering", new Vector3(9.5f, CEIL_H - 0.3f, 11.3f), new Vector3(9.5f, 3.0f, wz), 62f, 2.4f, 7f);
-            // ---- 창가 낮은 벤치 (로비 유리 앞)
-            var benches = new GameObject("WindowBenches").transform;
-            benches.SetParent(g, false);
-            WindowBench(benches, "Bench_1", new Vector3(2.35f, 0f, 0.72f), 2.0f, obs);
-            WindowBench(benches, "Bench_2", new Vector3(5.05f, 0f, 0.72f), 2.0f, obs);
-
-            // ---- 서브 디스플레이: "다이 2개 + 가벽" 조합 2세트 + 다이 1개 · 2개 조합 (자리 그대로)
-            var sub = new GameObject("SubDisplay").transform;
-            sub.SetParent(g, false);
-            MakePartition("SubPartition_1", sub, new Vector3(18.2f, 0f, 12.55f), 0f, null);
-            MakeDieGroup("SubDies_1", sub, new Vector3(18.2f, 0f, 12.05f), 0f, 2, null, true);
-            MakePartition("SubPartition_2", sub, new Vector3(22.4f, 0f, 12.55f), 0f, null);
-            MakeDieGroup("SubDies_2", sub, new Vector3(22.4f, 0f, 12.05f), 0f, 2, null, true);
-            MakeDieGroup("SubDie_Single", sub, new Vector3(18.0f, 0f, 9.2f), 0f, 1, null, true);
-            MakeDieGroup("SubDies_Pair", sub, new Vector3(22.6f, 0f, 9.2f), 0f, 2, null, true);
-
-            // ---- 라운지: 베이지 패브릭 모듈 소파 + 오크 테이블 + 러그 (자리 그대로)
-            var lounge = new GameObject("Lounge").transform;
-            lounge.SetParent(g, false);
-            var fabric = MatFabric();
-            for (int i = 0; i < 3; i++)
-            {
-                Sofa("Sofa_S" + i, lounge, new Vector3(18.2f + i * 1.9f, 0f, 1.35f), 0f, fabric, obs);
-                Sofa("Sofa_N" + i, lounge, new Vector3(18.2f + i * 1.9f, 0f, 3.95f), 180f, fabric, obs);
-            }
-            TBox("LoungeTable", lounge, new Vector3(20.1f, 0.2f, 2.65f), new Vector3(3.6f, 0.4f, 0.7f), MatOak(), obs);
-            BlockVolume(lounge, new Vector3(20.1f, 0f, 2.65f), new Vector3(3.6f, 1.0f, 0.7f), obs);
-            Patch("LoungeRug", lounge, 17.0f, 0.75f, 23.2f, 4.55f, M("D_Rug", new Color(0.55f, 0.47f, 0.39f), 0.05f), 0.007f);
+            BuildGalleryLobbyDecor(g, obs);
+            BuildGallerySubDisplay(g, obs);
+            BuildGalleryLounge(g, obs);
             return g.gameObject;
         }
 
@@ -952,25 +890,10 @@ namespace ARILab.EditorTools
             for (int i = 0; i < layers; i++)
             {
                 bool front = i == layers - 1;
-                var tm = Label(text, g, wallFace + outward * (0.005f + i * 0.0045f), rot, charSize, front ? new Color(0.11f, 0.10f, 0.09f) : new Color(0.30f, 0.26f, 0.22f));
+                var tm = Label(text, g, wallFace + outward * (0.005f + i * 0.0045f), rot, charSize, front ? new Color(0.99f, 0.97f, 0.93f) : new Color(0.72f, 0.67f, 0.60f));
+                tm.fontStyle = FontStyle.Bold;
                 tm.name = front ? "Face" : "Depth_" + i;
             }
-        }
-
-        static void LobbyPainting(Transform parent, string name, float wallX, float z, Vector2 size, string tex, string title)
-        {
-            var g = new GameObject(name).transform;
-            g.SetParent(parent, false);
-            Vector3 n = Vector3.right;
-            Vector3 c = new Vector3(wallX + 0.044f, 1.6f, z);
-            Deco("Frame", g, new Vector3(wallX + 0.021f, 1.6f, z), new Vector3(size.x + 0.06f, size.y + 0.06f, 0.04f), MatOak(), Quaternion.LookRotation(n));
-            var q = QuadAt("Canvas", g, c, Quaternion.LookRotation(-n, Vector3.up), size, DMat("D_" + name, tex, Color.white, 0.12f, 0f, Vector2.zero));
-            q.GetComponent<Renderer>().receiveShadows = true;
-            Vector3 right = Vector3.Cross(Vector3.up, -n).normalized;   // 보는 사람의 오른쪽 (+z)
-            Vector3 pc = new Vector3(wallX + 0.004f, 1.32f, z) + right * (size.x * 0.5f + 0.25f);
-            Deco("Caption", g, pc, new Vector3(0.24f, 0.11f, 0.008f), M("plaque", new Color(0.97f, 0.97f, 0.95f)), Quaternion.LookRotation(n));
-            var tm = Label(title + "\nARI Lab Collection, 2026", g, pc + n * 0.006f, Quaternion.LookRotation(-n, Vector3.up), 0.0045f, new Color(0.12f, 0.12f, 0.12f));
-            tm.fontSize = 48;
         }
 
         static void AccentSpot(Transform parent, string name, Vector3 pos, Vector3 target, float angle, float intensity, float range)
@@ -1115,12 +1038,7 @@ namespace ARILab.EditorTools
         static GameObject BuildStorage(int obs)
         {
             var g = new GameObject("Storage").transform;
-            float wallN = D - OUTER_T * 0.5f, wallW = OUTER_T * 0.5f;
-            // ---- 벽 쪽 높은 흰 수납장: 북쪽 벽 11칸 (x 1.0~12.0) · 서쪽 벽 북측 4칸 (z 29.4~33.3)
-            var cabs = new GameObject("TallCabinets").transform;
-            cabs.SetParent(g, false);
-            for (int i = 0; i < 11; i++) Cabinet(cabs, "Cabinet_N" + i, new Vector3(1.5f + i * 1.0f, 0f, wallN - 0.31f), 0.98f, 2.4f, 0.6f, Vector3.back, obs);
-            for (int i = 0; i < 4; i++) Cabinet(cabs, "Cabinet_W" + i, new Vector3(wallW + 0.31f, 0f, 29.9f + i * 0.98f), 0.96f, 2.4f, 0.6f, Vector3.right, obs);
+            float wallW = OUTER_T * 0.5f;
             // ---- 서쪽 벽 계단식 흰 모듈 (보관 중인 전시 다이 600 x 600 x 700): 뒷줄 3단, 앞줄 1 · 2단 번갈아
             var mods = new GameObject("StoredModules").transform;
             mods.SetParent(g, false);
@@ -1141,12 +1059,12 @@ namespace ARILab.EditorTools
                     }
                 }
             }
-            // ---- 보관 가벽 묶음 (북쪽 벽 앞, 세워서 겹침)
+            // ---- 보관 가벽 묶음 (서쪽 벽 앞, 세워서 겹침)
             var parts = new GameObject("StoredPartitions").transform;
             parts.SetParent(g, false);
             for (int i = 0; i < 6; i++)
             {
-                var p = MakePartition("Stored_Partition_" + i, parts, new Vector3(13.4f, 0f, wallN - 0.75f + i * 0.11f), 0f, null);
+                var p = MakePartition("Stored_Partition_" + i, parts, new Vector3(wallW + 0.10f + i * 0.115f, 0f, 31.35f), 90f, null);
                 var f = p.GetComponent<DisplayFixture>();
                 f.robotClearance = 0.2f;
                 f.Refresh();
@@ -1180,7 +1098,7 @@ namespace ARILab.EditorTools
             var ceil = new GameObject("Ceiling").transform;
             ceil.SetParent(root, false);
             TBox("Ceiling_Main", ceil, new Vector3(W * 0.5f, CEIL_H + 0.025f, D * 0.5f), new Vector3(W, 0.05f, D), MatCeiling(), 0, false);
-            Box("Ceiling_Annex", ceil, new Vector3(-3.3f, OUTER_H + 0.025f, Z_STATION_S * 0.5f), new Vector3(6.6f, 0.05f, Z_STATION_S), M("D_CeilingWhite", new Color(0.86f, 0.86f, 0.85f), 0.2f), 0, false);
+            Box("Ceiling_Annex", ceil, new Vector3(-3.3f, AnnexRoofHeight + 0.025f, Z_STATION_S * 0.5f), new Vector3(6.6f, 0.05f, Z_STATION_S), M("D_CeilingWhite", new Color(0.86f, 0.86f, 0.85f), 0.2f), 0, false);
             BuildTracks(ceil);
             SetStaticRecursive(ceil.gameObject, false);
             ceil.gameObject.AddComponent<CeilingVisibility>().hideAboveY = CEIL_H - 0.1f;
@@ -1231,7 +1149,7 @@ namespace ARILab.EditorTools
             g.SetParent(root, false);
             float inner = INNER_T * 0.5f + 0.016f, outer = OUTER_T * 0.5f + 0.016f;
             for (float x = 28.2f; x < W - 0.8f; x += 2.4f) Scallop(g, new Vector3(x, 0f, D - outer), Vector3.back);                      // Main 북쪽 벽
-            for (float z = EAST_GLASS_Z1 + 1.4f; z < D - 0.8f; z += 2.4f) Scallop(g, new Vector3(W - outer, 0f, z), Vector3.left);       // Main 동쪽 벽 (콘크리트)
+            for (float z = 1.4f; z < D - 0.8f; z += 2.4f) Scallop(g, new Vector3(W - outer, 0f, z), Vector3.left);       // Main 동쪽 벽 (콘크리트)
             foreach (float z in new[] { 1.6f, 3.9f, 9.3f, 11.7f, 14.1f, 16.5f, 18.9f, 25.0f, 27.4f, 29.8f, 32.2f })                       // Main 서쪽 (칸막이, 통로 · 문 제외)
                 if (!OPEN_INFO_TO_MAIN || z < INFO_MAIN_Z0 || z > INFO_MAIN_Z1)   // 라운지 옆 개방 구간에는 벽이 없음
                     Scallop(g, new Vector3(SPLIT + inner, 0f, z), Vector3.right);

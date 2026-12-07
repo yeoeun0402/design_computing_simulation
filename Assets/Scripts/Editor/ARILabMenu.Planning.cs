@@ -23,9 +23,6 @@ namespace ARILab.EditorTools
     {
         const string PlanSceneFolder = "Assets/Scenes/Plans";
 
-        [Serializable] class DoorMap { public AriWall[] doors; }
-        [Serializable] class DoorWrap { public DoorMap map; }
-
         static string ExportsDir { get { return Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Exports")); } }
 
         static string SafeName(string s)
@@ -72,65 +69,30 @@ namespace ARILab.EditorTools
                                             "\n\n버전이 다르면 메뉴 10 으로 다시 내보내 앱에 올린 뒤 계산 요청을 새로 받으세요.", "OK");
                 return;
             }
-            var doorWrap = SafePeek<DoorWrap>(text);
-
-            // ---- 참조 씬 값 복사 (참조 씬은 수정하지 않음)
-            var refs = new List<ARILabPlanningEngine.ReferenceExhibit>();
-            foreach (var ex in SceneQuery.FindAll<Exhibit>())
-                refs.Add(new ARILabPlanningEngine.ReferenceExhibit { order = ex.order, json = JsonUtility.ToJson(ex), position = ex.transform.position, rotation = ex.transform.rotation });
-            var docent = SceneQuery.FindFirst<DocentTour>();
-            Vector3 gatherRef = docent != null ? docent.gatherRobotPosition : ExhibitionLayout.GatherRobotPosition;
-            var exitGo = docent != null && docent.exitPoint != null ? docent.exitPoint.gameObject : GameObject.Find("ExitPoint");
-            Vector3 exitRef = exitGo != null ? exitGo.transform.position : new Vector3(57f, 0f, 6.5f);
-            float wallGap = docent != null ? docent.wallGap : 3f;
             string refPath = scene.path;
-
-            // ---- 계산용 씬
-            var plan = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
-            var eGo = new GameObject("ARI_PlanEngine");
-            var engine = eGo.AddComponent<ARILabPlanningEngine>();
-            var info = eGo.AddComponent<AriPlanInfo>();
-            engine.reference = refs;
-            engine.referenceGatherWorld = gatherRef;
-            engine.referenceExitWorld = exitRef;
-            engine.wallGap = wallGap;
-            engine.doors = doorWrap != null && doorWrap.map != null && doorWrap.map.doors != null ? new List<AriWall>(doorWrap.map.doors) : new List<AriWall>();
+            string sourceName = scene.name;
             AriPlanningResult result;
-            try { result = engine.Calculate(req); }
-            catch (Exception e)
+            ARILabPlanningEngine engine;
+            string planPath;
+            try { result = CalculateScenePlan(scene, req, refRevision, out engine, out planPath); }
+            catch (Exception error)
             {
-                Debug.LogException(e);
-                EditorUtility.DisplayDialog("ARI Lab", "계산 실패: " + e.Message + "\n참조 씬으로 돌아갑니다.", "OK");
-                EditorSceneManager.OpenScene(refPath);
+                Debug.LogException(error);
+                if (SceneManager.GetActiveScene().path != refPath) EditorSceneManager.OpenScene(refPath);
+                EditorUtility.DisplayDialog("ARI Lab", "계산 실패: " + error.Message, "OK");
                 return;
             }
-
-            // ---- 새 설치 배치 버전 (맵 · 작품 연결 · 계산된 해설 위치로 정해짐)
-            var key = new StringBuilder(JsonUtility.ToJson(req.map));
-            foreach (var b in req.bindings) key.Append('|').Append(b.exhibitId).Append(',').Append(b.installationExhibitId).Append(',').Append(b.unityOrder);
-            foreach (var s in result.stops) key.Append('|').Append(F(s.x)).Append(',').Append(F(s.z)).Append(',').Append(F(s.yawDeg));
-            string applied = req.referenceScene.name + "+plan " + req.map.mapId + " r" + req.map.revision + " · " + req.requestId + " · layout " + ShortHash(key.ToString());
-            result.scene = new AriPlanScene { name = req.referenceScene.name, revision = applied };
-
-            info.referenceSceneName = req.referenceScene.name; info.referenceSceneRevision = refRevision; info.referenceScenePath = refPath;
-            info.requestId = req.requestId; info.exhibitionId = req.exhibitionId; info.mapId = req.map.mapId; info.mapRevision = req.map.revision;
-            info.appliedRevision = applied; info.calculatedAt = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:sszzz");
-            info.resultJson = JsonUtility.ToJson(result, true);
-            DrawPlanMarkers(eGo.transform, req, result, "PlanReview (계산 결과)", new Color(0.2f, 0.75f, 1f));
 
             string outPath = Path.Combine(Path.GetDirectoryName(path), "ari_plan_result.json");
             string saveError = null;
             try { AriPlanningExchange.SaveResult(outPath, req, result); }
-            catch (Exception e) { saveError = e.Message; }
-            if (!AssetDatabase.IsValidFolder(PlanSceneFolder)) AssetDatabase.CreateFolder("Assets/Scenes", "Plans");
-            string planPath = PlanScenePath(req.exhibitionId, req.requestId);
-            EditorSceneManager.SaveScene(plan, planPath);
+            catch (Exception error) { saveError = error.Message; }
 
             // ---- 보고
             var sb = new StringBuilder();
             sb.Append("[ARI Lab] 새 전시 동선 계산 ").Append(saveError == null ? "완료 → " + outPath : "결과 검증 실패: " + saveError).Append('\n');
-            sb.Append("  참조 씬 ").Append(scene.name).Append(" / ").Append(refRevision).Append('\n');
-            sb.Append("  적용 배치 ").Append(applied).Append("  (계산용 씬 ").Append(planPath).Append(")\n");
+            sb.Append("  참조 씬 ").Append(sourceName).Append(" / ").Append(refRevision).Append('\n');
+            sb.Append("  적용 배치 ").Append(result.scene.revision).Append("  (계산용 씬 ").Append(planPath).Append(")\n");
             sb.Append("  집결: ").Append(engine.gatherSource).Append(" · 퇴장: ").Append(engine.exitSource).Append('\n');
             for (int i = 0; i < result.stops.Length; i++)
             {
@@ -145,6 +107,53 @@ namespace ARILab.EditorTools
             bool stay = EditorUtility.DisplayDialog("ARI Lab", (saveError == null ? "ari_plan_result.json 저장 완료" : "결과 파일 검증 실패: " + saveError) +
                 "\n작품 " + result.stops.Length + "점 · 도달 불가 구간 " + bad + "개\n자세한 내용은 Console.", "계산용 씬 보기", "참조 씬으로 돌아가기");
             if (!stay) EditorSceneManager.OpenScene(refPath);
+        }
+
+        static AriPlanningResult CalculateScenePlan(Scene scene, AriPlanningRequest req, string refRevision,
+            out ARILabPlanningEngine engine, out string planPath)
+        {
+            // ---- 참조 씬 값 복사 (참조 씬은 수정하지 않음)
+            var refs = new List<ARILabPlanningEngine.ReferenceExhibit>();
+            foreach (var ex in SceneQuery.FindAll<Exhibit>())
+                refs.Add(new ARILabPlanningEngine.ReferenceExhibit { order = ex.order, json = JsonUtility.ToJson(ex), position = ex.transform.position, rotation = ex.transform.rotation });
+            var docent = SceneQuery.FindFirst<DocentTour>();
+            Vector3 gatherRef = docent != null ? docent.gatherRobotPosition : ExhibitionLayout.GatherRobotPosition;
+            var exitGo = docent != null && docent.exitPoint != null ? docent.exitPoint.gameObject : GameObject.Find("ExitPoint");
+            Vector3 exitRef = exitGo != null ? exitGo.transform.position : new Vector3(57f, 0f, 6.5f);
+            float wallGap = docent != null ? docent.wallGap : 3f;
+            string refPath = scene.path;
+
+            // ---- 계산용 씬
+            var plan = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+            var eGo = new GameObject("ARI_PlanEngine");
+            engine = eGo.AddComponent<ARILabPlanningEngine>();
+            var info = eGo.AddComponent<AriPlanInfo>();
+            engine.reference = refs;
+            engine.referenceGatherWorld = gatherRef;
+            engine.referenceExitWorld = exitRef;
+            engine.wallGap = wallGap;
+            engine.doors = new List<AriWall>(req.map.doors ?? Array.Empty<AriWall>());
+            var result = engine.Calculate(req);
+
+            // ---- 새 설치 배치 버전 (맵 · 작품 연결 · 계산된 해설 위치로 정해짐)
+            var key = new StringBuilder(JsonUtility.ToJson(req.map));
+            foreach (var b in req.bindings) key.Append('|').Append(b.exhibitId).Append(',').Append(b.installationExhibitId).Append(',').Append(b.unityOrder);
+            foreach (var s in result.stops) key.Append('|').Append(F(s.x)).Append(',').Append(F(s.z)).Append(',').Append(F(s.yawDeg));
+            string applied = req.referenceScene.name + "+plan " + req.map.mapId + " r" + req.map.revision + " · " + req.requestId + " · layout " + ShortHash(key.ToString());
+            result.scene = new AriPlanScene { name = req.referenceScene.name, revision = applied };
+
+            info.referenceSceneName = req.referenceScene.name; info.referenceSceneRevision = refRevision; info.referenceScenePath = refPath;
+            info.requestId = req.requestId; info.exhibitionId = req.exhibitionId; info.mapId = req.map.mapId; info.mapRevision = req.map.revision;
+            info.appliedRevision = applied; info.calculatedAt = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:sszzz");
+            info.resultJson = JsonUtility.ToJson(result, true);
+            DrawPlanMarkers(eGo.transform, req, result, "PlanReview (계산 결과)", new Color(0.2f, 0.75f, 1f));
+
+            AriPlanningExchange.ValidateResult(req, result, false);
+            if (!AssetDatabase.IsValidFolder(PlanSceneFolder)) AssetDatabase.CreateFolder("Assets/Scenes", "Plans");
+            planPath = PlanScenePath(req.exhibitionId, req.requestId);
+            if (!EditorSceneManager.SaveScene(plan, planPath))
+                throw new IOException("계산용 씬을 저장할 수 없습니다.");
+            return result;
         }
 
         // ================================================================== 12. 승인 파일
@@ -177,6 +186,16 @@ namespace ARILab.EditorTools
                     { EditorUtility.DisplayDialog("ARI Lab", "승인 파일의 " + b.exhibitId + " 해설 위치가 이 씬에서 계산한 값과 다릅니다. 앱에서 다시 계산 요청을 받으세요.", "OK"); return; }
                 }
 
+            try
+            {
+                Selection.activeGameObject = ApplyPlanToScene(sc, info, ap, text).gameObject;
+                Debug.Log("[ARI Lab] 승인 동선 적용 → " + planPath + " · " + info.appliedRevision);
+            }
+            catch (IOException error) { EditorUtility.DisplayDialog("ARI Lab", error.Message, "OK"); }
+        }
+
+        static DocentRoute ApplyPlanToScene(Scene sc, AriPlanInfo info, AriApprovedPlan ap, string text)
+        {
             // ---- 적용: 승인 경로 · 해설 위치를 계산용 씬에 저장
             foreach (var n in new[] { "DocentRoute (승인)", "ApprovedStops" }) { var o = GameObject.Find(n); if (o != null) Undo.DestroyObjectImmediate(o); }
             var map = ap.request.map;
@@ -194,7 +213,7 @@ namespace ARILab.EditorTools
             Undo.RegisterCreatedObjectUndo(stopsRoot, "Approved stops");
             foreach (var s in ap.result.stops)
             {
-                var go = new GameObject(s.exhibitId + " (Unity " + s.unityOrder + ")");
+                var go = new GameObject(s.exhibitId);
                 go.transform.SetParent(stopsRoot.transform, false);
                 go.transform.SetPositionAndRotation(O + new Vector3(s.x, 0f, s.z), Quaternion.Euler(0f, s.yawDeg, 0f));
             }
@@ -202,11 +221,9 @@ namespace ARILab.EditorTools
             info.approvedAt = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:sszzz");
             EditorUtility.SetDirty(info);
             EditorSceneManager.MarkSceneDirty(sc);
-            EditorSceneManager.SaveScene(sc);
-            Debug.Log("[ARI Lab] 승인 동선 적용 → " + planPath + "\n  전시 " + ap.exhibitionId + " · 요청 " + ap.request.requestId + " · 배치 " + info.appliedRevision +
-                      "\n  작품 " + ap.result.stops.Length + "점 해설 위치 → ApprovedStops, 구간 " + legs.Count + "개 → DocentRoute (승인), 작품 콘텐츠 " + (ap.request.works != null ? ap.request.works.Length : 0) + "점은 AriPlanInfo.approvedJson 에 보관" +
-                      "\n  (승인 동선으로 로봇 · 관람객 투어를 Play 하는 연결은 확인 중)");
-            Selection.activeGameObject = route.gameObject;
+            if (!EditorSceneManager.SaveScene(sc))
+                throw new IOException("승인 동선을 계산용 씬에 저장할 수 없습니다.");
+            return route;
         }
 
         // ------------------------------------------------------------------ 도우미
