@@ -48,10 +48,8 @@ namespace ReachyExhibition
         [Tooltip("왼쪽 입구 바깥 / 안쪽")] public Vector3 doorOutside = new Vector3(10.5f, 0f, -1.0f);
         public Vector3 doorInside = new Vector3(10.5f, 0f, 1.6f);
         [Tooltip("데스크 차례를 기다리는 곳 (로비, 입구→안내데스크 길과 Main 가는 길 사이)")] public Vector3 waitArea = new Vector3(12.8f, 0f, 5.2f);
-        [Tooltip("팜플렛을 받은 뒤 Main 으로 가는 길 (라운지 소파 z≤4.45 와 서브디스플레이 z≥8.9 사이 통로)")]
+        [Tooltip("팜플렛을 받은 뒤 라운지와 서브디스플레이 사이를 지나 Main 입구까지 가는 길")]
         public Vector3[] toMainRoute = { new Vector3(16.2f, 0f, 7.9f), new Vector3(26.0f, 0f, 8.1f), new Vector3(28.6f, 0f, 8.1f) };
-        [Tooltip("Main 전시장 안에서 무리가 머무를 자리를 고르는 범위 (x, z, 폭, 깊이)")]
-        public Rect mainArea = new Rect(29.5f, 2.0f, 34.5f, 29.5f);
 
         [Header("기록")]
         [Tooltip("Play 마다 Datasets/Reachy/Demonstrations/ 에 JSONL 세션 기록 (원본 Reachy 프로젝트 기능)")]
@@ -101,9 +99,6 @@ namespace ReachyExhibition
             pts.AddRange(toMainRoute);
             for (int i = 0; i + 1 < pts.Count; i++) Gizmos.DrawLine(pts[i] + Vector3.up * 0.05f, pts[i + 1] + Vector3.up * 0.05f);
             foreach (var p in pts) Gizmos.DrawWireSphere(p + Vector3.up * 0.05f, 0.15f);
-            Gizmos.color = new Color(0.3f, 0.9f, 1f, 0.6f);
-            Vector3 a = new Vector3(mainArea.xMin, 0.05f, mainArea.yMin), b = new Vector3(mainArea.xMax, 0.05f, mainArea.yMax);
-            Gizmos.DrawWireCube((a + b) * 0.5f, new Vector3(b.x - a.x, 0.01f, b.z - a.z));
         }
     }
 }

@@ -302,7 +302,7 @@ namespace ARILab
             sb.AppendLine("<b>센서 소개</b>  [4] 센서 6종 화면 → [1]~[6] 그 센서를 쓰는 상황 실행 · [0] 전체 보기 · [Space] 다시 · [Esc] 끝");
             sb.AppendLine("<b>시뮬레이션</b>  [0] 로봇 전환  [1] 도슨트  [2] 상황 (다시 2 = 다음)  [4] 센서 소개  [Esc]/[9] 수동으로  [R] 도크로  [Space] 정지");
             sb.AppendLine("  상황: ① 작품 앞 혼잡 → 다음 작품  ② 해설 끝 이동 안내(음성·LED)  ③ 돌진 → 긴급 정지  ④ 수동 조종으로 피하기 ([B] 안전 보조)  ⑤ 배터리  ⑥ 긴급 버튼");
-            sb.AppendLine("<b>Reachy 2 인포데스크</b>  [5] 화면 전환: ARI 기본 → Reachy 눈 | 관람객 시점 → 인포데스크 전경 (로비에서 팜플렛 전달, 관람객 무리 자동 입장)");
+            sb.AppendLine("<b>Reachy 2 인포데스크</b>  [5] 화면 전환: ARI 기본 → Reachy 눈 | 관람객 시점 → 인포데스크 전경 → 로비 전체 탑뷰");
             sb.AppendLine("<b>촬영</b>  [F11] 사진  [Shift+F11] 고해상도 사진  [F12] 영상 녹화 시작/끝  → 프로젝트/SimCaptures/ (메뉴 DCS ▸ 촬영 ▸ 촬영 보관함)");
             sb.Append("<b>기타</b>  [P] 관람객 일시정지  [Enter] 터치스크린 버튼(출발·질문·설문)  [L] 경로·waypoint 보이기/숨기기  [ / ] 배속 (×0.5~×8)");
             return sb.ToString();

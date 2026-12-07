@@ -7,10 +7,12 @@
 //   바뀐 점 (ARI 전시장에 맞춤)
 //     - 동선: 건물 밖 줄 → 왼쪽 입구 → 로비 대기 → Reachy 데스크 → 라운지 통로 → Main 전시장 (ReachyStation 에서 조정)
 //     - 원본은 무리 번호가 커질수록 밖에서 점점 멀리(무리당 3 m) 생겼음 → 빈 줄 자리(최대 3)에 생기게
-//     - Main 전시장에서 머무를 자리: 벽·작품·다른 무리와 겹치지 않고 입구에서 곧게 갈 수 있는 곳을 Play 중에 고름
+//     - 인포에서 Main 전시장 경계를 넘으면 관람객마다 퇴장시키고 예약 자리를 반환
 //     - (2026-11-30) 사람끼리 통과 → CrowdSeparation 이 겹침을 풀고, 막힌 웨이포인트·자리는 잠시 뒤 지나감
+using ARILab;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using Reachy2Controller;
 using UnityEngine;
 
@@ -22,26 +24,27 @@ namespace ReachyExhibition
         public readonly List<ExhibitionVisitorModel> Visitors = new List<ExhibitionVisitorModel>();
         private sealed class Group
         {
-            public int id, slot = -1;
+            public int id, slot = -1, remaining;
             public readonly List<ExhibitionVisitorModel> members = new List<ExhibitionVisitorModel>();
-            public bool moving, finished, admitted, served;
+            public bool admitted, served, crossing;
             public readonly List<Vector3> offsets = new List<Vector3>();
-            public Vector3 anchor;
+            public Vector3 entryTarget;
         }
-        private readonly List<Group> groups = new List<Group>();
+        private readonly Dictionary<int, Group> groups = new Dictionary<int, Group>();
         private readonly Queue<Group> serviceQueue = new Queue<Group>();
-        private readonly List<Vector3> usedSpots = new List<Vector3>();
         private ReachyStation station;
         private Reachy2PamphletHandoverTest handover;
-        private int nextId, serviceGroup;
-        private int admittedPeople;
+        private int nextId, nextGroupId, serviceGroup;
+        private int admittedPeople, pamphletsTakenByDepartedVisitors;
+        private float nextArrivalTime;
+        public bool ArrivalsRunning { get; private set; }
         public int ReservedCount => admittedPeople;
         public int Capacity => station != null ? station.roomCapacity : 30;
-        public int GroupCount => groups.Count;
+        public int GroupCount => nextGroupId;
         public int CurrentGroupNumber => serviceGroup + 1;
-        public int WaitingOutside => groups.FindAll(g => !g.admitted).Count;
+        public int WaitingOutside => groups.Values.Count(g => !g.admitted);
         public int InsideCount => Visitors.FindAll(v => v != null && v.transform.position.z > 0.2f).Count;
-        public int Received => Visitors.FindAll(v => v != null && v.HasPamphlet).Count;
+        public int Received => pamphletsTakenByDepartedVisitors + Visitors.Count(v => v != null && v.HasPamphlet);
         /// <summary>지금 데스크 차례인 무리의 대표 (없으면 마지막 대표)</summary>
         public ExhibitionVisitorModel CurrentReceiver { get; private set; }
 
@@ -52,33 +55,42 @@ namespace ReachyExhibition
             if (handover != null && handover.GetComponent<ReachyHandoverReplay>() == null)
                 handover.gameObject.AddComponent<ReachyHandoverReplay>();
             if (station == null || handover == null) { Debug.LogWarning("[Crowd] ReachyStation / handover 가 없습니다. 메뉴 DCS ▸ Reachy ▸ 씬에 배치 를 실행하세요."); enabled = false; return; }
-            if (station.autoStartCrowd) SpawnBatch();
+            SetArrivalsRunning(station.autoStartCrowd);
+            if (ArrivalsRunning) SpawnBatch();
         }
 
-        private IEnumerator Start()
+        private void Update()
         {
-            if (station == null || !station.autoStartCrowd) yield break;
-            while (true)
-            {
-                yield return new WaitForSeconds(Random.Range(station.arrivalInterval.x, station.arrivalInterval.y));
-                // Keep a bounded number of whole groups outside when the room is full.
-                if (WaitingOutside >= station.maxWaitingOutside) continue;
-                SpawnBatch();
-            }
+            if (InputCompat.Down(KeyCode.U)) SetArrivalsRunning(false);
+            else if (InputCompat.Down(KeyCode.Y)) SetArrivalsRunning(true);
+
+            if (!ArrivalsRunning || Time.time < nextArrivalTime) return;
+            ScheduleArrival();
+            if (WaitingOutside < station.maxWaitingOutside) SpawnBatch();
         }
+
+        private void SetArrivalsRunning(bool running)
+        {
+            if (ArrivalsRunning == running) return;
+            ArrivalsRunning = running;
+            if (running) ScheduleArrival();
+        }
+
+        private void ScheduleArrival() =>
+            nextArrivalTime = Time.time + Random.Range(station.arrivalInterval.x, station.arrivalInterval.y);
 
         private int FreeSlot()
         {
             for (int s = 0; s < 8; s++)
-                if (!groups.Exists(g => !g.admitted && g.slot == s)) return s;
+                if (!groups.Values.Any(g => !g.admitted && g.slot == s)) return s;
             return 0;
         }
 
         private void SpawnBatch()
         {
             int count = Random.Range(1, station.maximumBatch + 1);
-            var group = new Group { id = groups.Count, slot = FreeSlot() };
-            groups.Add(group);
+            var group = new Group { id = nextGroupId++, slot = FreeSlot() };
+            groups.Add(group.id, group);
             Vector3 slotFront = station.QueueSlot(group.slot);
             Quaternion faceDoor = Quaternion.LookRotation(NavFlat(station.doorOutside - slotFront), Vector3.up);
             for (int i = 0; i < count; i++)
@@ -111,38 +123,30 @@ namespace ReachyExhibition
             int slot = group.members.IndexOf(actor);
             if (slot != 0)
             {
-                float closest = float.MaxValue, stuckSince = Time.time;
-                while (leader != null)
+                while (!group.crossing)
                 {
-                    if (group.moving || group.finished)
+                    if (group.served && TryExitAtBoundary(actor, group)) yield break;
+                    if (group.admitted)
                     {
                         Vector3 goal = leader.transform.position + group.offsets[slot];
-                        if (group.finished) goal = group.anchor + group.offsets[slot];
                         actor.FollowGroup(goal);
                         // 대표가 기다리거나 데스크에 있는 동안 일행도 데스크 쪽을 본다
                         if (!group.served && Vector3.Distance(actor.transform.position, goal) < 0.25f) actor.Face(station.Dir(Vector3.back));
-                    }
-                    float toSpot = group.finished ? Vector3.Distance(actor.transform.position, group.anchor + group.offsets[slot]) : float.MaxValue;
-                    if (toSpot < closest - 0.05f) { closest = toSpot; stuckSince = Time.time; }
-                    // DCS: 자리를 다른 사람이 차지하고 있으면(CrowdSeparation 이 밀어냄) 1 m 안에서 3 s 머문 뒤 거기 섬
-                    if (group.finished && (toSpot < 0.3f || (toSpot < 1.0f && Time.time - stuckSince > 3f)))
-                    {
-                        actor.FollowGroup(actor.transform.position);
-                        actor.Face(group.anchor - station.toMainRoute[station.toMainRoute.Length - 1]);
-                        yield break;
+                        if (group.served && TryExitAtBoundary(actor, group)) yield break;
                     }
                     yield return null;
                 }
+                yield return ExitThroughMain(actor, group, slot);
                 yield break;
             }
 
             yield return new WaitUntil(() => group.members.TrueForAll(v => v.DatasetReady));
-            while (admittedPeople + group.members.Count > Capacity) yield return null;
+            while (!ArrivalsRunning || admittedPeople + group.members.Count > Capacity) yield return null;
             // Reserve the entire group atomically, before any member crosses the door.
-            admittedPeople += group.members.Count;
+            group.remaining = group.members.Count;
+            admittedPeople += group.remaining;
             group.admitted = true;
             serviceQueue.Enqueue(group);
-            group.moving = true;
             Debug.Log($"[Crowd] Admitted group {group.id}: {group.members.Count}, reserved={admittedPeople}/{Capacity}");
 
             yield return DepartGroup(leader, station.doorOutside, station.doorInside, station.WaitSpot(group.id));
@@ -175,12 +179,53 @@ namespace ReachyExhibition
             yield return DepartGroup(leader, station.DeskLeave);
             serviceGroup++;
             serviceQueue.Dequeue();
-            yield return DepartGroup(leader, station.toMainRoute);
-            group.anchor = PickMainSpot(station.toMainRoute[station.toMainRoute.Length - 1]);
-            yield return DepartGroup(leader, group.anchor);
-            leader.Face(group.anchor - station.toMainRoute[station.toMainRoute.Length - 1]);
-            group.finished = true;
-            Debug.Log($"[Crowd] Group {group.id} entered the main exhibition together after its representative received a pamphlet");
+            yield return ApproachMain(leader, group);
+            yield return ExitThroughMain(leader, group, slot);
+        }
+
+        private IEnumerator ApproachMain(ExhibitionVisitorModel leader, Group group)
+        {
+            // Keep the party together until the final leg, then let each person cross independently.
+            Vector3 entry = leader.transform.position;
+            foreach (Vector3 point in station.toMainRoute)
+            {
+                entry = point;
+                if (entry.x >= ExhibitionLayout.Split) break;
+                yield return DepartGroup(leader, point);
+                if (IsAcrossMainBoundary(leader.transform.position)) break;
+            }
+            entry.x = Mathf.Max(entry.x, ExhibitionLayout.Split + 0.6f);
+            group.entryTarget = entry;
+            group.crossing = true;
+        }
+
+        private IEnumerator ExitThroughMain(ExhibitionVisitorModel actor, Group group, int slot)
+        {
+            Vector3 target = group.entryTarget;
+            target.z = Mathf.Clamp(target.z + group.offsets[slot].x * 0.4f, 0.5f, ExhibitionLayout.StationSouth - 0.5f);
+            while (!TryExitAtBoundary(actor, group))
+            {
+                actor.FollowGroup(target);
+                if (TryExitAtBoundary(actor, group)) yield break;
+                yield return null;
+            }
+        }
+
+        private static bool IsAcrossMainBoundary(Vector3 position) =>
+            position.x >= ExhibitionLayout.Split && position.z >= 0f && position.z < ExhibitionLayout.StationSouth;
+
+        private bool TryExitAtBoundary(ExhibitionVisitorModel actor, Group group)
+        {
+            if (!IsAcrossMainBoundary(actor.transform.position)) return false;
+            if (!Visitors.Remove(actor)) return true;
+
+            if (CurrentReceiver == actor) CurrentReceiver = null;
+            if (actor.HasPamphlet) pamphletsTakenByDepartedVisitors++;
+            admittedPeople--;
+            if (--group.remaining == 0) groups.Remove(group.id);
+            actor.gameObject.SetActive(false);
+            Destroy(actor.gameObject);
+            return true;
         }
 
         private IEnumerator DepartGroup(ExhibitionVisitorModel leader, params Vector3[] route)
@@ -202,49 +247,6 @@ namespace ReachyExhibition
                 }
             }
             leader.FollowGroup(leader.transform.position);
-        }
-
-        // ------------------------------------------------------------ Main 전시장 머무를 자리
-        private static readonly Collider[] overlap = new Collider[32];
-        private static readonly RaycastHit[] sweep = new RaycastHit[32];
-
-        private Vector3 PickMainSpot(Vector3 entry)
-        {
-            Rect r = station.mainArea;
-            for (int attempt = 0; attempt < 120; attempt++)
-            {
-                var p = new Vector3(Random.Range(r.xMin, r.xMax), 0f, Random.Range(r.yMin, r.yMax));
-                if (usedSpots.Exists(u => Vector3.Distance(u, p) < 3.0f)) continue;
-                if (!Clear(p, 1.2f)) continue;              // 일행이 둘러설 여유
-                if (!PathClear(entry, p)) continue;
-                usedSpots.Add(p);
-                return p;
-            }
-            Vector3 fallback = entry + new Vector3(2.5f + usedSpots.Count * 0.8f, 0f, 0f);
-            usedSpots.Add(fallback);
-            return fallback;
-        }
-
-        private static bool Ignorable(Collider c)
-        {
-            return c.isTrigger || c.attachedRigidbody != null || c.attachedArticulationBody != null || c.GetComponentInParent<ExhibitionVisitorModel>() != null;
-        }
-
-        private static bool Clear(Vector3 p, float radius)
-        {
-            int n = Physics.OverlapCapsuleNonAlloc(p + Vector3.up * (0.35f + radius), p + Vector3.up * 1.7f, radius, overlap, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < n; i++) if (!Ignorable(overlap[i])) return false;
-            return true;
-        }
-
-        private static bool PathClear(Vector3 a, Vector3 b)
-        {
-            Vector3 d = b - a; d.y = 0f;
-            float len = d.magnitude;
-            if (len < 0.01f) return true;
-            int n = Physics.CapsuleCastNonAlloc(a + Vector3.up * 0.75f, a + Vector3.up * 1.6f, 0.4f, d / len, sweep, len, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < n; i++) if (!Ignorable(sweep[i].collider)) return false;
-            return true;
         }
 
         private static Vector3 NavFlat(Vector3 v) { v.y = 0f; return v.sqrMagnitude > 1e-6f ? v.normalized : Vector3.forward; }
