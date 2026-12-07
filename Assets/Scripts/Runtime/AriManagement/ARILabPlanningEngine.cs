@@ -6,10 +6,11 @@
 //        plinths    → Obstacle 레이어 다각형 기둥 (삼각형 프리즘 볼록 MeshCollider, 높이 plinthHeight)
 //        noGoZones  → KeepOut 레이어 다각형 기둥 (높이 1.2 m, 보이지 않는 금지 영역 — Exhibit KeepOut 과 같은 방식)
 //        ※ 참조 씬의 하드코딩 Information 금지 사각형(ExhibitionLayout.InfoArea)은 쓰지 않는다 (새 맵의 noGoZones 만)
-//   2) 작품: bindings 의 unityOrder 로 참조 씬 Exhibit 설정을 복사 → 설치 위치(exhibitPlacements[installationExhibitId])에 놓음
+//   2) 앱 작품 ID에 연결된 설치 위치와 정면으로 해설 위치를 계산한다. 기존 파일의 Unity 작품 번호는 거리 설정 복사에 사용한다.
 //        정면 = placement.hasYaw ? placement.yawDeg : 참조 Exhibit 정면,  높이 = 참조 Exhibit 높이
 //        distanceProfile < 3 이면 Play 때처럼 ApplyRecommendedDistance(false)  → Exhibit.PresenterPosition / PresenterRotation
-//        proposedStops 가 있으면 그 위치·방향을 그대로 사용
+//        자동 해설 위치가 막히면 작품 앞쪽의 안전한 인접 격자로 이동하고 관람객을 보는 방향을 다시 계산한다.
+//        proposedStops 가 있으면 그 위치·방향을 그대로 두고 막힘을 반환한다.
 //   3) GridPlanner (셀 0.5 m, 팽창 0.4 m = 로봇 지도와 같음, 금지 사각형 없음) → DocentRoute.Compute(집결 → 관람 순서 → 퇴장)
 //      구간 도달성 = GridPlanner.PlanClear 경로가 있고, 시작·끝이 막힌 칸이면 가장 가까운 빈 칸이 maxSnap(1 m) 안일 것
 //   좌표: 결과의 stops · segments 는 맵 내부 좌표 (월드 − origin)
@@ -44,6 +45,7 @@ namespace AriManagement
         public float noGoHeight = 1.2f;
         [Tooltip("해설 위치 · 집결 · 퇴장이 막힌 칸일 때 허용하는 가장 가까운 빈 칸까지 거리 m")]
         public float maxSnap = 1.0f;
+        const float MinStopClearance = 0.55f;
 
         [Header("계산 결과 (읽기용)")]
         public string gatherSource, exitSource;
@@ -96,18 +98,33 @@ namespace AriManagement
             for (int i = 0; i < request.works.Length; i++)
             {
                 var bind = request.bindings[i];
-                var refEx = reference.Find(r => r.order == bind.unityOrder);
-                if (refEx == null) throw new FormatException("참조 씬에 Unity 작품 번호 " + bind.unityOrder + " 이(가) 없습니다.");
+                var refEx = bind.unityOrder > 0 ? reference.Find(r => r.order == bind.unityOrder) : null;
+                if (bind.unityOrder > 0 && refEx == null)
+                    throw new FormatException("참조 씬에 Unity 작품 번호 " + bind.unityOrder + " 이(가) 없습니다.");
                 var pl = placements[bind.installationExhibitId];
-                var go = new GameObject("Exhibit_" + bind.exhibitId + "_u" + bind.unityOrder);
+                var go = new GameObject("Exhibit_" + bind.exhibitId);
                 go.transform.SetParent(exRoot, false);
-                Quaternion rot = pl.hasYaw ? Quaternion.Euler(0f, pl.yawDeg, 0f) : refEx.rotation;
-                go.transform.SetPositionAndRotation(O + new Vector3(pl.position.x, refEx.position.y, pl.position.z), rot);
+                Quaternion rot = pl.hasYaw ? Quaternion.Euler(0f, pl.yawDeg, 0f) : refEx?.rotation ?? Quaternion.identity;
+                go.transform.SetPositionAndRotation(O + new Vector3(pl.position.x, refEx?.position.y ?? 0f, pl.position.z), rot);
                 var ex = go.AddComponent<Exhibit>();
-                JsonUtility.FromJsonOverwrite(refEx.json, ex);
-                if (ex.distanceProfile < Exhibit.DistanceProfileVersion) ex.ApplyRecommendedDistance(false);   // Play 때와 같은 유효값 (계산용 복사본에만)
+                if (refEx != null)
+                {
+                    JsonUtility.FromJsonOverwrite(refEx.json, ex);
+                    if (ex.distanceProfile < Exhibit.DistanceProfileVersion) ex.ApplyRecommendedDistance(false);
+                }
+                else
+                {
+                    ex.order = i + 1;
+                    ex.titleKo = request.works[i].title;
+                    if (Enum.TryParse(pl.kind, true, out Exhibit.Kind kind) && Enum.IsDefined(typeof(Exhibit.Kind), kind))
+                        ex.kind = kind;
+                    if (ex.kind == Exhibit.Kind.Sculpture)
+                    {
+                        ex.robotDistance = 2f;
+                        ex.visitorDistance = 2.6f;
+                    }
+                }
                 ex.EnsureKeepOut();
-                if (!pl.hasYaw) notes.Add(bind.exhibitId + ": 설치 맵에 정면 방향이 없어 Unity " + bind.unityOrder + "번 작품의 정면(" + Mathf.RoundToInt(rot.eulerAngles.y) + "°)을 사용");
                 exhibits.Add(ex);
                 if (proposed)
                 {
@@ -137,27 +154,22 @@ namespace AriManagement
             Vector3 gather = ChooseGather(map, O, grid);
             Vector3 exit = ChooseExit(map, O, grid);
 
-            // DocentRoute.Compute 는 Exhibit.PresenterPosition 을 목표로 쓴다. 수정 위치(proposedStops)는 그 점을 해설 위치로 갖는
-            // 임시 대리 Exhibit(자유 배치, 거리 0)을 넘겨 같은 함수로 계산한다
-            var routeExhibits = exhibits;
-            var proxies = new List<GameObject>();
-            if (proposed)
+            if (!proposed)
             {
-                routeExhibits = new List<Exhibit>();
                 for (int i = 0; i < targets.Count; i++)
                 {
-                    var pgo = new GameObject("RouteProxy_" + i);
-                    pgo.transform.SetParent(root, false);
-                    pgo.transform.position = targets[i];
-                    var px = pgo.AddComponent<Exhibit>();
-                    px.order = exhibits[i].order; px.titleKo = exhibits[i].titleKo;
-                    px.kind = Exhibit.Kind.Sculpture; px.robotDistance = 0f; px.keepOutRadius = 0f;
-                    routeExhibits.Add(px);
-                    proxies.Add(pgo);
+                    var preferred = targets[i];
+                    if (StopIsClear(map, O, grid, preferred)) continue;
+                    if (!TryFindPresentationStop(map, O, grid, exhibits[i], preferred, out var adjusted)) continue;
+                    var look = NavMath.Flat(exhibits[i].VisitorCenter - adjusted);
+                    if (look.sqrMagnitude < 0.04f) look = exhibits[i].FrontNormal;
+                    targets[i] = adjusted;
+                    yaws[i] = Norm360(Quaternion.LookRotation(look, Vector3.up).eulerAngles.y);
+                    notes.Add(request.visitOrder[i] + ": 해설 위치를 " + (adjusted - preferred).magnitude.ToString("F2") + " m 이동");
                 }
             }
-            var legs = DocentRoute.Compute(grid, gather, routeExhibits, exit, wallGap);
-            foreach (var p in proxies) DestroyImmediate(p);
+
+            var legs = DocentRoute.ComputeFromStops(grid, gather, targets, exit, wallGap);
 
             // ---- 결과
             var result = new AriPlanningResult
@@ -174,14 +186,16 @@ namespace AriManagement
                     exhibitId = request.visitOrder[i], unityOrder = request.bindings[i].unityOrder,
                     x = proposed ? request.proposedStops[i].x : Round(m.x), z = proposed ? request.proposedStops[i].z : Round(m.z),
                     yawDeg = proposed ? request.proposedStops[i].yawDeg : Round(yaws[i]) % 360f,
-                    stopCellBlocked = grid.IsBlocked(targets[i]),
+                    stopCellBlocked = !StopIsClear(map, O, grid, targets[i]),
                 };
             }
             for (int i = 0; i <= targets.Count; i++)
             {
                 Vector3 from = i == 0 ? gather : targets[i - 1];
                 Vector3 to = i == targets.Count ? exit : targets[i];
-                bool reach = grid.PlanClear(from, to, 0f, 0f).Count > 0 && SnapOk(grid, from) && SnapOk(grid, to);
+                bool startClear = i == 0 ? SnapOk(grid, gather) : !result.stops[i - 1].stopCellBlocked;
+                bool endClear = i == targets.Count ? SnapOk(grid, exit) : !result.stops[i].stopCellBlocked;
+                bool reach = startClear && endClear && grid.PlanClear(from, to, 0f, 0f).Count > 0;
                 var pts = new List<AriPoint>();
                 if (reach && i < legs.Count)
                     foreach (var w in legs[i]) pts.Add(Clamp(map, w - O));
@@ -233,6 +247,43 @@ namespace AriManagement
         }
 
         // ------------------------------------------------------------ 도우미
+        static bool StopIsClear(AriInstallMap map, Vector3 origin, GridPlanner grid, Vector3 position)
+        {
+            Vector3 local = position - origin;
+            float clearance = Mathf.Max(MinStopClearance, grid.inflateRadius);
+            if (local.x < map.bounds.min.x + clearance || local.x > map.bounds.max.x - clearance ||
+                local.z < map.bounds.min.z + clearance || local.z > map.bounds.max.z - clearance ||
+                grid.IsBlocked(position)) return false;
+            position.y = grid.checkHeight;
+            return !Physics.CheckSphere(position, clearance, grid.staticMask, QueryTriggerInteraction.Ignore);
+        }
+
+        bool TryFindPresentationStop(AriInstallMap map, Vector3 origin, GridPlanner grid, Exhibit exhibit,
+            Vector3 preferred, out Vector3 adjusted)
+        {
+            adjusted = preferred;
+            if (!grid.ToCell(preferred, out int col, out int row)) return false;
+
+            int radius = Mathf.CeilToInt(maxSnap / grid.cellSize);
+            float bestDistance = maxSnap * maxSnap;
+            bool found = false;
+            for (int r = row - radius; r <= row + radius; r++)
+            {
+                for (int c = col - radius; c <= col + radius; c++)
+                {
+                    Vector3 candidate = grid.CellCenter(c, r);
+                    float distance = (candidate - preferred).sqrMagnitude;
+                    if (distance > bestDistance || (found && distance == bestDistance) ||
+                        Vector3.Dot(candidate - exhibit.FloorCenter, exhibit.FrontNormal) <= 0f ||
+                        !StopIsClear(map, origin, grid, candidate)) continue;
+                    adjusted = candidate;
+                    bestDistance = distance;
+                    found = true;
+                }
+            }
+            return found;
+        }
+
         bool SnapOk(GridPlanner grid, Vector3 p)
         {
             if (!grid.IsBlocked(p)) return true;

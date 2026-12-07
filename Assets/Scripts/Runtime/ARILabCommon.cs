@@ -141,11 +141,13 @@ namespace ARILab
         static Font cached;
         static readonly string[] Candidates = { "Noto Sans CJK KR", "Noto Sans KR", "NanumGothic", "Nanum Gothic", "UnDotum", "Malgun Gothic", "AppleSDGothicNeo-Regular", "Noto Sans CJK JP", "DejaVu Sans" };
 
-        /// <summary>한글 글리프가 있는 OS 동적 폰트 (없으면 null → Unity 기본 폰트)</summary>
+        /// <summary>프로젝트에 포함된 한글 글꼴. 없으면 OS 글꼴을 사용</summary>
         public static Font Korean
         {
             get
             {
+                if (cached != null) return cached;
+                cached = Resources.Load<Font>("Fonts/NotoSansCJKkr-Regular");
                 if (cached != null) return cached;
                 try { cached = Font.CreateDynamicFontFromOSFont(Candidates, 32); }
                 catch { cached = null; }

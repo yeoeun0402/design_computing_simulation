@@ -70,7 +70,7 @@ namespace ARILab
             string set = only.StartsWith("dcs") ? "dcs" : only.StartsWith("paths") ? "paths" : only.StartsWith("views") ? "views" : "";
             if (set.Length > 0) only = only.Length > set.Length && only[set.Length] == ':' ? only.Substring(set.Length + 1) : "";
             bool dcs = set == "dcs";
-            var list = dcs ? DcsShots() : set == "paths" ? PathShots() : set == "views" ? ViewShots() : RecordingShots();
+            var list = dcs ? DcsShots() : set == "paths" ? PathShots(only == CleanExhibitionTopView) : set == "views" ? ViewShots() : RecordingShots();
             if (!string.IsNullOrEmpty(only))
             {
                 var keep = new HashSet<string>(only.Replace(" ", "").Replace("\n", "").Split(','));

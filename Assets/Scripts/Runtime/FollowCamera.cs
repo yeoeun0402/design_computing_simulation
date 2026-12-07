@@ -16,7 +16,7 @@
 //                마우스 오른쪽(또는 왼쪽) 드래그 = 둘러보기, 가운데 드래그 = 평행 이동, 휠 = 앞뒤 이동
 //   [로봇 추적]  방향키/WASD = 로봇 조종, 마우스 드래그 = 로봇 주위로 돌려보기, 휠 = 확대/축소
 //   [로봇 시점]  방향키/WASD = 로봇 조종, 마우스 드래그 = 잠깐 둘러보기 (놓으면 정면으로 돌아옴)
-//   [탑뷰]       방향키/WASD 또는 마우스 드래그 = 지도 이동, 휠 = 높이(확대/축소)
+//   [탑뷰]       전시장 전체로 시작. 방향키/WASD 또는 드래그 = 이동, 휠 또는 +/- = 확대/축소, Home = 전체 보기
 //   자유 이동·탑뷰에서는 방향키가 카메라를 움직이므로 로봇 키보드 조종은 꺼진다 (CapturesKeyboard).
 using System.Collections.Generic;
 using UnityEngine;
@@ -143,7 +143,26 @@ namespace ARILab
         float freeYaw, freePitch;
         float eyeYaw, eyePitch;
         Vector3 topCenter;
-        float topHeight;
+        float topZoom = 1f;
+        bool savedTopProjection;
+        bool previousOrthographic;
+        float previousOrthographicSize;
+
+        internal static Bounds ExhibitionTopBounds
+        {
+            get
+            {
+                const float annexWidth = 6.6f;
+                const float margin = 1.2f;
+                var center = new Vector3((ExhibitionLayout.Width - annexWidth) * 0.5f, 0f, ExhibitionLayout.Depth * 0.5f);
+                var size = new Vector3(ExhibitionLayout.Width + annexWidth + 2f * margin, 0f, ExhibitionLayout.Depth + 2f * margin);
+                return new Bounds(center, size);
+            }
+        }
+
+        internal static float FitTopBounds(Bounds bounds, float aspect) =>
+            Mathf.Max(bounds.extents.z, bounds.extents.x / Mathf.Max(0.01f, aspect));
+
         float smoothedDist;
         float followYaw, wallHold;
         bool followYawInit;
@@ -161,7 +180,6 @@ namespace ARILab
             cam = GetComponent<Camera>();
             if (cam != null) normalNearClip = cam.nearClipPlane;
             topCenter = topDownCenter;
-            topHeight = topDownHeight;
             smoothedDist = distance;
             Vector3 e = transform.eulerAngles;
             freeYaw = e.y; freePitch = NormalizePitch(e.x);
@@ -189,22 +207,34 @@ namespace ARILab
             distance = Mathf.Clamp(Safe(distance, 7f), minDistance, maxDistance); smoothedDist = Safe(smoothedDist, distance);
             freeYaw = Safe(freeYaw); freePitch = Mathf.Clamp(Safe(freePitch), -85f, 85f);
             eyeYaw = Safe(eyeYaw); eyePitch = Safe(eyePitch);
-            topHeight = Mathf.Clamp(Safe(topHeight, topDownHeight), minHeight, maxHeight);
-            if (!Finite(topCenter)) topCenter = topDownCenter;
+            if (!Finite(topCenter)) topCenter = ExhibitionTopBounds.center;
             if (!Finite(transform.position)) transform.position = new Vector3(topDownCenter.x, 20f, topDownCenter.z);
         }
 
         public void SetMode(Mode m)
         {
             if (m == mode) return;
-            if ((m == Mode.Follow || m == Mode.RobotEye || m == Mode.TopDown || m == Mode.Cinematic) && target == null) m = Mode.Free;
+            if ((m == Mode.Follow || m == Mode.RobotEye || m == Mode.Cinematic) && target == null) m = Mode.Free;
             if (m == Mode.Free)
             {
                 // 지금 보던 자리·방향 그대로 자유 이동 시작
                 Vector3 e = transform.eulerAngles;
                 freeYaw = e.y; freePitch = NormalizePitch(e.x);
             }
-            if (m == Mode.TopDown && target != null) topCenter = NavMath.Flat(target.position);
+            if (m == Mode.TopDown && cam != null)
+            {
+                previousOrthographic = cam.orthographic;
+                previousOrthographicSize = cam.orthographicSize;
+                savedTopProjection = true;
+                cam.orthographic = true;
+                ResetTopView();
+            }
+            else if (savedTopProjection && cam != null)
+            {
+                cam.orthographic = previousOrthographic;
+                cam.orthographicSize = previousOrthographicSize;
+                savedTopProjection = false;
+            }
             if (m == Mode.RobotEye) { eyeYaw = 0f; eyePitch = 0f; }
             ignoreMouseFrames = 2;
             if (m == Mode.Cinematic) { smoothedDist = Mathf.Max(minDistance, NavMath.Flat(transform.position - (target != null ? target.position : transform.position)).magnitude); followYawInit = false; wallHold = 0f; autoYaw = autoYawTarget = 0f; craneExtra = 0f; searchTimer = 0f; wasPresenting = false; }
@@ -230,11 +260,11 @@ namespace ARILab
             if (InputCompat.Down(eyeKey)) Toggle(Mode.RobotEye);
             if (InputCompat.Down(followKey)) Toggle(Mode.Follow);
             if (InputCompat.Down(cinematicKey)) Toggle(Mode.Cinematic);
-            if (InputCompat.Down(topKey)) Toggle(Mode.TopDown);
+            if (InputCompat.Down(topKey)) ToggleTopView();
             if (InputCompat.Down(cycleKey))
                 SetMode(mode == Mode.Free ? Mode.Follow : mode == Mode.Follow ? Mode.RobotEye : mode == Mode.RobotEye ? Mode.TopDown : Mode.Free);
             if (mode == Mode.Visitor && InputCompat.Down(KeyCode.Space)) SetPovManual(!PovManual);
-            if (target == null && mode != Mode.Free && mode != Mode.Visitor) SetMode(Mode.Free);
+            if (target == null && mode != Mode.Free && mode != Mode.Visitor && mode != Mode.TopDown) SetMode(Mode.Free);
 
             float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);   // 일시정지(timeScale 0)에도 카메라는 움직이게
             bool inScreen = InputCompat.MouseInScreen();
@@ -468,15 +498,41 @@ namespace ARILab
             SetPos(p); SetRot(rot);
         }
 
+        internal void ToggleTopView() => Toggle(Mode.TopDown);
+
+        internal void ResetTopView()
+        {
+            topCenter = ExhibitionTopBounds.center;
+            topZoom = 1f;
+            cam.orthographicSize = FitTopBounds(ExhibitionTopBounds, cam.aspect);
+            SetPos(new Vector3(topCenter.x, Mathf.Max(8f, Safe(topDownHeight, 52f)), topCenter.z));
+            SetRot(Quaternion.Euler(90f, 0f, 0f));
+        }
+
+        internal void ZoomTopView(float steps) => SetTopZoom(topZoom * Mathf.Pow(0.88f, steps));
+
+        void SetTopZoom(float zoom)
+        {
+            float height = Mathf.Max(8f, Safe(topDownHeight, 52f));
+            topZoom = Mathf.Clamp(zoom, Mathf.Clamp(minHeight / height, 0.05f, 1f), Mathf.Max(1f, maxHeight / height));
+            cam.orthographicSize = FitTopBounds(ExhibitionTopBounds, cam.aspect) * topZoom;
+        }
+
         void UpdateTop(float dt, Vector2 md, float wheel, bool drag)
         {
-            if (Mathf.Abs(wheel) > 0.01f) topHeight = Mathf.Clamp(topHeight * Mathf.Pow(0.88f, wheel), minHeight, maxHeight);
-            float fov = cam != null ? cam.fieldOfView : 60f;
-            float metersPerPixel = 2f * topHeight * Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, Screen.height);
-            if (drag) topCenter -= new Vector3(md.x, 0f, md.y) * metersPerPixel;      // 지도를 잡아 끄는 느낌
-            Vector2 mk = MoveKeys();
-            topCenter += new Vector3(mk.x, 0f, mk.y) * topHeight * 0.6f * (Fast ? fastMultiplier : 1f) * dt;
-            Vector3 desired = new Vector3(topCenter.x, topHeight, topCenter.z);
+            if (cam == null) return;
+            if (InputCompat.Down(KeyCode.Home)) ResetTopView();
+
+            float keyboardZoom = 0f;
+            if (InputCompat.Held(KeyCode.Equals) || InputCompat.Held(KeyCode.KeypadPlus)) keyboardZoom += dt;
+            if (InputCompat.Held(KeyCode.Minus) || InputCompat.Held(KeyCode.KeypadMinus)) keyboardZoom -= dt;
+            SetTopZoom(topZoom * Mathf.Pow(0.88f, wheel) * Mathf.Exp(-keyboardZoom));
+
+            float metersPerPixel = 2f * cam.orthographicSize / Mathf.Max(1, cam.pixelHeight);
+            if (drag) topCenter -= new Vector3(md.x, 0f, md.y) * metersPerPixel;
+            Vector2 movement = MoveKeys();
+            topCenter += new Vector3(movement.x, 0f, movement.y) * cam.orthographicSize * (Fast ? fastMultiplier : 1f) * dt;
+            Vector3 desired = new Vector3(topCenter.x, Mathf.Max(8f, Safe(topDownHeight, 52f)), topCenter.z);
             float k = 1f - Mathf.Exp(-12f * dt);
             SetPos(Vector3.Lerp(transform.position, desired, k));
             SetRot(Quaternion.Slerp(transform.rotation, Quaternion.Euler(90f, 0f, 0f), k));

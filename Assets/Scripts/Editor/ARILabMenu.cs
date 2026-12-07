@@ -30,11 +30,12 @@ namespace ARILab.EditorTools
         const float SHUTTER_X0 = 10.6f, SHUTTER_X1 = 16.6f, SHUTTER_H = 3.0f;        // Station ↔ Storage 6 m 셔터 (높이 3 m)
         const float STATION_DOOR_X0 = 1.0f, STATION_DOOR_X1 = 2.5f;                  // Station → Information 문
         const float STORAGE_DOOR_Z0 = 21.0f, STORAGE_DOOR_Z1 = 22.8f;                // Storage → Main 문
-        const float ENT_L0 = 6.5f, ENT_L1 = 14.5f, ENT_R0 = 53.0f, ENT_R1 = 61.0f;   // 출입구 8 m
+        const float ENT_L0 = 9.3f, ENT_L1 = 12.5f, ENT_R0 = 55.5f, ENT_R1 = 58.5f;   // 전면 출입구
         // Information ↔ Main: 도면에는 실선이 있지만 실제로는 라운지 · 서브디스플레이 옆(x 26.5, z 0~13.1)에 벽이 없는 개방형 (2026-11-25).
         //   false 면 예전처럼 막힌 벽
         static readonly bool OPEN_INFO_TO_MAIN = true;
-        const float INFO_MAIN_Z0 = 0f, INFO_MAIN_Z1 = Z_STATION_S;
+        static readonly float INFO_MAIN_Z0 = 0f;
+        const float INFO_MAIN_Z1 = Z_STATION_S;
         // 조각상(네페르티티) 다이 바닥 중심. 2026-11-05: (47, 13) → (52, 21) 6번(칸딘스키) 바로 아래, 사방이 빈 곳.
         //   관람 둘레(다이 + 2.5 m = 3.1 m) 밖으로 동대각 가벽 1.1 m · 6번 관람 영역 0.8 m · 나머지 4 m 이상 여유
         static readonly Vector3 SculptureFloor = new Vector3(52f, 0f, 21f);
@@ -194,6 +195,7 @@ namespace ARILab.EditorTools
             tm.anchor = TextAnchor.MiddleCenter;
             tm.alignment = TextAlignment.Center;
             tm.color = c;
+            ARIFonts.ApplyDepthTested(tm);
             go.AddComponent<KoreanLabel>().billboard = billboard;
             return tm;
         }

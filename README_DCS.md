@@ -185,3 +185,7 @@ ARI 자동 촬영(F8 발표자료, F9 기록 영상)이 쓰는 `Captures/`와는
 | `Assets/Scripts/Runtime/SensorShowcase.cs` · `SensorActivityPanel.cs` · `SensorVizKit.cs` | 센서 소개(4, 1~6) · 센서 작동 패널(J) · 공용 3D/화면 표시 (2026-11-30) |
 | `Assets/ReachyExhibition/Scripts/CrowdSeparation.cs` | 사람끼리 겹치지 않게 (2026-11-30) |
 | `Assets/DCS/Editor/DcsStatueFix.cs` | 조각상 바로 세우기 메뉴 (2026-11-30) |
+
+## ARI 데스크탑 인수인계
+
+현재 로봇 스테이션, 아리 조종 앱과 태블릿 화면, 전체 탑뷰를 실행하는 방법은 [데스크탑 시연 안내](https://github.com/yeoeun0402/design_computing_simulation/blob/ari-management-app/README.md)를 참고하세요.
