@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>전시 운영 | 아리 관리</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="installation-map.js" defer></script>
+  <script src="docent-route.js" defer></script>
+  <script src="ari-integration.js" defer></script>
+  <script src="planning-exchange.js" defer></script>
+  <script src="exhibit-editor.js" defer></script>
+  <script src="route-editor.js" defer></script>
+  <script src="planning-panel.js" defer></script>
+  <script src="planning-automation.js" defer></script>
+  <script src="exhibitions.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="index.html"><span class="brand-mark">A</span> 아리 관리</a>
+    <nav aria-label="업무 메뉴">
+      <a href="index.html" aria-current="page">전시 운영</a>
+      <a href="control.html">아리 조종</a>
+    </nav>
+  </header>
+  <main>
+    <div class="page-heading">
+      <div><h1>전시 운영</h1><p>전시 정보를 등록하고 운영 상태를 관리합니다.</p></div>
+      <label class="view-picker">시연 화면
+        <select id="role"><option value="artist">전시자</option><option value="admin">전시장 관리자</option></select>
+      </label>
+    </div>
+    <div class="columns">
+      <section class="card" aria-labelledby="list-title">
+        <div class="card-heading"><h2 id="list-title">전시 목록</h2><button id="new-exhibition" type="button">전시 등록</button></div>
+        <ul id="exhibitions" class="exhibition-list"></ul>
+      </section>
+      <section class="card" aria-labelledby="form-title">
+        <div class="card-heading"><h2 id="form-title">전시 정보</h2><span id="record-status" class="badge" hidden></span></div>
+        <p id="selection-hint">목록에서 전시를 선택하거나 새 전시를 등록하세요.</p>
+        <form id="exhibition-form" hidden>
+          <fieldset id="details">
+            <label>전시명 <input name="title" required maxlength="100"></label>
+            <div class="field-row">
+              <label>시작일 <input name="startDate" type="date" required></label>
+              <label>종료일 <input name="endDate" type="date" required></label>
+            </div>
+            <div class="field-row">
+              <label>입장료 (원) <input name="feeWon" type="number" min="0" step="1" placeholder="무료는 0"></label>
+              <label>운영시간 <input name="hours" maxlength="100" placeholder="10:00–18:00"></label>
+            </div>
+            <label>전시 소개 <textarea name="description" rows="4" maxlength="2000"></textarea></label>
+            <div class="subheading"><h3>작품과 관람 순서</h3><button id="add-work" type="button">작품 추가</button></div>
+            <p class="small-text">목록 위에서부터 관람해요. 설치팀 지도와 같은 작품 ID를 쓰면 자동으로 연결돼요.</p>
+            <div id="works"></div>
+          </fieldset>
+          <div class="actions">
+            <button type="submit" id="save" class="primary">임시저장</button>
+            <button type="submit" id="submit" data-next="submitted">검토 요청</button>
+            <button type="button" id="approve" class="primary">승인</button>
+            <button type="button" id="return-to-artist">수정 요청</button>
+          </div>
+        </form>
+        <p id="feedback" class="feedback" role="status" hidden></p>
+      </section>
+    </div>
+    <section id="installation-map" class="card map-card" aria-labelledby="map-title" hidden>
+      <div class="card-heading"><h2 id="map-title">전시장 지도</h2><span id="map-version" class="badge" hidden></span></div>
+      <p id="map-empty">이 전시에 연결된 설치 맵이 없습니다.</p>
+      <div id="map-details" hidden>
+        <canvas id="map-preview" width="1000" height="430" role="img" aria-label="설치 맵 평면도"></canvas>
+        <p id="map-summary" class="map-summary"></p>
+        <ul class="map-legend" aria-label="지도 범례">
+          <li class="map-wall">벽</li><li class="map-partition">가벽</li><li class="map-plinth">다이</li>
+          <li class="map-exhibit">작품</li><li class="map-zone">진입 금지</li><li class="map-door">문</li><li class="map-waypoint">도크·집결 지점</li><li class="map-route">해설 위치</li>
+        </ul>
+        <p id="practice-map-note" class="small-text" hidden></p>
+        <details><summary>작품명·ID·설치 좌표</summary><ul id="map-exhibits"></ul></details>
+      </div>
+      <div id="map-admin" class="map-admin">
+        <p id="map-integration-status">설치팀 파일의 지원 형식을 확인 중이에요. 현재는 앱에 맞게 변환한 지도 파일을 사용할 수 있어요.</p>
+        <label id="team-map-upload" class="map-upload" hidden>설치팀 맵 가져오기<input id="team-map-file" type="file"></label>
+        <div class="map-setup">
+          <div>
+            <label class="map-upload">설치팀 지도 불러오기<input id="normalized-map-file" type="file" accept=".json,application/json" aria-describedby="installation-file-help"></label>
+            <p id="installation-file-help" class="small-text">벽·가벽·다이·작품 위치가 들어 있는 지도예요.</p>
+          </div>
+          <div data-developer-tool hidden>
+            <label class="map-upload">아리 해설 설정 불러오기<input id="unity-scene-file" type="file" accept=".json,application/json" aria-describedby="unity-scene-hint"></label>
+            <p id="unity-scene-hint" class="small-text">Unity의 ARI Lab 메뉴에서 내보낸 파일을 선택하세요. 작품별 해설 거리와 방향을 계산하는 기준을 연결해요.</p>
+          </div>
+        </div>
+        <p id="unity-reference-summary" class="small-text" data-developer-tool hidden></p>
+        <details class="advanced-tools" data-developer-tool hidden>
+          <summary>지도 없이 먼저 체험하기</summary>
+          <label class="map-upload">연습용 지도 파일 선택<input id="map-file" type="file" accept=".json,application/json" aria-describedby="map-import-hint"></label>
+          <p id="map-import-hint">등록한 작품을 예제 지도에 최대 7점 배치해요. 불러오면 이 전시의 지도가 교체돼요. <a href="example-installation-map.json" download>연습용 지도 다운로드</a></p>
+        </details>
+        <button id="map-export" type="button" data-developer-tool hidden>지도 파일 저장</button>
+      </div>
+      <p id="map-feedback" class="feedback" role="status" hidden></p>
+      <section id="planning-panel" class="map-admin" aria-labelledby="planning-title" hidden>
+        <div class="subheading"><h3 id="planning-title">아리 동선 만들기</h3><span id="planning-status" class="badge"></span></div>
+        <ul id="planning-readiness" class="planning-readiness" aria-label="동선 생성 준비 상태"></ul>
+        <div class="actions">
+          <button id="planning-auto-calculate" class="primary" type="button" disabled>계산하기</button>
+          <span id="planning-connection" class="small-text" role="status">Unity 연결 확인 중</span>
+        </div>
+        <p id="planning-flow-help" class="small-text">지도와 관람 순서로 동선을 계산해 아리에 바로 적용해요.</p>
+        <section id="planning-mapping" class="matching-issues" aria-labelledby="planning-matching-title" hidden>
+          <h4 id="planning-matching-title">작품 정보를 확인해 주세요</h4>
+          <p class="small-text">같은 작품인지 구분할 수 없는 항목만 보여요. 선택하면 바로 저장돼요.</p>
+          <div id="planning-binding-table" class="planning-table-scroll"><table class="planning-table">
+          <thead><tr><th scope="col">관람 순서 · 작품</th><th scope="col">설치 맵의 작품</th></tr></thead>
+          <tbody id="planning-bindings"></tbody>
+          </table></div>
+        </section>
+        <details class="advanced-tools" data-developer-tool hidden>
+          <summary>개발자용 파일 전달 도구</summary>
+          <p class="small-text">Unity 연동 개발 중 요청·결과 JSON을 파일로 교환하는 도구입니다.</p>
+        <div class="actions">
+          <button id="planning-request" type="button">계산 요청 JSON 내보내기</button>
+          <button id="planning-request-again" type="button" hidden>요청 JSON 다시 받기</button>
+        </div>
+        <label class="map-upload">Unity에서 계산한 동선 불러오기<input id="planning-result-file" type="file" accept=".json,application/json"></label>
+        <p class="small-text">불러온 결과는 위 지도에 표시돼요. 아래에서 해설 위치와 동선을 확인한 뒤 승인하세요.</p>
+        </details>
+        <p id="planning-summary" class="small-text"></p>
+        <p id="planning-feedback" role="status" hidden></p>
+      </section>
+      <div id="route-panel" class="map-admin" hidden>
+        <div class="subheading"><h3>계산된 동선</h3><span id="route-status" class="badge"></span></div>
+        <p id="route-hint"></p>
+        <details class="advanced-tools"><summary>해설 위치 자세히 보기</summary><div id="route-rows"></div></details>
+        <div class="actions" data-developer-tool hidden>
+          <button id="route-generate" type="button">해설 위치 생성</button>
+          <button id="route-apply-app-order" type="button" hidden>앱 관람 순서 적용</button>
+          <button id="route-save" type="button">위치 저장</button>
+          <button id="route-approve" type="button">이 동선으로 승인</button>
+          <button id="planning-auto-apply" class="primary" type="button" hidden>아리에 적용</button>
+        </div>
+        <p id="planning-apply-feedback" class="small-text" role="status" hidden></p>
+        <details class="advanced-tools" data-developer-tool hidden>
+          <summary>개발자용 승인 파일 내보내기</summary>
+          <p class="small-text">Unity 연동 개발 중 승인 데이터를 파일로 전달하는 도구입니다.</p>
+          <button id="route-export" type="button">아리에 적용할 파일 저장</button>
+        </details>
+        <p id="route-feedback" role="status" hidden></p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

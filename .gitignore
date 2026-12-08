@@ -34,3 +34,6 @@ crashlytics-build.properties
 /Captures/DCS_Views_20261201/2_카메라시점/v02_follow_F.mp4
 /Captures/DCS_Views_20261201/2_카메라시점/v05_cinematic_N.mp4
 /Captures/DCS_Views_20261201/6_도슨트전체/v13_docent_full_tour.mp4
+
+# IDE 솔루션 (새 형식)
+*.slnx

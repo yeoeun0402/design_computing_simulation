@@ -6,6 +6,28 @@
 - Unity 6000.6.7f1 · URP 17.6 (ARI와 같음)
 - 씬: `Assets/Scenes/ARI_Exhibition.unity`
 
+## 0. 새 PC에서 받기 · 시연 준비 (Windows, 2026-12-08)
+
+필요한 프로그램: Git for Windows, Unity Hub + Unity `6000.6.7f1`, Python 3.12 (설치할 때 **Add python.exe to PATH** 체크)
+
+PowerShell에서:
+
+```powershell
+git clone https://github.com/yeoeun0402/design_computing_simulation.git $HOME\DCS
+cd $HOME\DCS
+python -m pip install -r AriManagementApp\requirements.txt
+```
+
+1. Unity Hub ▸ **Projects** ▸ **Add ▸ Add project from disk** ▸ `DCS` 폴더를 골라 엽니다. 처음에는 `Library`를 만드느라 몇 분~수십 분 걸립니다.
+2. 메뉴줄 **시연용 ▸ 시연 패널 열기**를 누르고 **① 최종 세팅 → ② 앱 연결 → ③ ▶ 시연 시작 → ④ 조종 화면 열기** 순서로 누릅니다.
+   - 상태 줄의 ● 네 개(씬 · 앱 서버 · Unity↔앱 · 태블릿)가 초록이면 준비 완료입니다.
+   - ② 앱 연결은 작업 표시줄에 최소화된 python 창(앱 서버)을 띄웁니다. 시연 중에는 닫지 말고, 끌 때는 패널의 **앱 서버 끄기**를 누릅니다.
+   - 태블릿 주소는 Play 중 패널 아래에 나옵니다(**복사** 버튼). 태블릿은 같은 Wi-Fi에서 열고, 안 열리면 Windows 방화벽에서 Unity(포트 8090)를 허용합니다.
+   - ① 최종 세팅은 저장된 씬을 열고 점검만 합니다. 씬을 다시 만드는 **ARI Lab ▸ 0. 전체 만들기**와 다릅니다.
+
+이미 받은 폴더를 최신으로 맞출 때는 `git pull`을 실행합니다.
+100 MB가 넘는 녹화·데이터 파일 6개는 저장소에 없습니다(`.gitignore`, 원래 PC에만 있음).
+
 ## 1. Reachy 2 배치
 
 출처: `~/Downloads/Reachy2_Exhibition_unity_2026-11-18_cs17.zip`
@@ -185,7 +207,9 @@ ARI 자동 촬영(F8 발표자료, F9 기록 영상)이 쓰는 `Captures/`와는
 | `Assets/Scripts/Runtime/SensorShowcase.cs` · `SensorActivityPanel.cs` · `SensorVizKit.cs` | 센서 소개(4, 1~6) · 센서 작동 패널(J) · 공용 3D/화면 표시 (2026-11-30) |
 | `Assets/ReachyExhibition/Scripts/CrowdSeparation.cs` | 사람끼리 겹치지 않게 (2026-11-30) |
 | `Assets/DCS/Editor/DcsStatueFix.cs` | 조각상 바로 세우기 메뉴 (2026-11-30) |
+| `Assets/DCS/Editor/DcsDemoPanel.cs` | 시연용 패널: 최종 세팅 · 앱 연결 · Play · 조종 화면 · 태블릿 주소 · 연결 상태 (2026-12-08) |
+| `AriManagementApp/` | 아리 관리 앱 (전시 운영 · 아리 조종 웹 앱, `ari-desktop-handoff` 브랜치에서 가져옴) |
 
 ## ARI 데스크탑 인수인계
 
-현재 로봇 스테이션, 아리 조종 앱과 태블릿 화면, 전체 탑뷰를 실행하는 방법은 [데스크탑 시연 안내](https://github.com/yeoeun0402/design_computing_simulation/blob/ari-management-app/README.md)를 참고하세요.
+현재 로봇 스테이션, 아리 조종 앱과 태블릿 화면, 전체 탑뷰를 실행하는 방법은 [데스크탑 시연 안내](AriManagementApp/README.md)를 참고하세요. 시연 직전에는 위 **0.**의 시연용 패널을 쓰면 됩니다.

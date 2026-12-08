@@ -283,6 +283,16 @@ namespace ARILab
             robot.controller.drive.StopImmediately();
         }
 
+        /// <summary>관리 앱과 연결돼 있는지 (읽기 전용, 시연용 패널 상태 표시용)</summary>
+        public static bool IsConnected
+        {
+            get
+            {
+                var active = instance != null ? instance.connection : null;
+                return active != null && active.announced && active.socket.State == WebSocketState.Open;
+            }
+        }
+
         public static void ReleaseForTour()
         {
             if (instance == null) return;
