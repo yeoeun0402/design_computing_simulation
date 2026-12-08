@@ -10,10 +10,16 @@
 
 필요한 프로그램: Git for Windows, Unity Hub + Unity `6000.6.7f1`, Python 3.12 (설치할 때 **Add python.exe to PATH** 체크)
 
+브랜치: `main` = 개발용, `main-preview` = 전시용. 전시 PC는 `-b main-preview`로 받습니다.
+
 PowerShell에서:
 
 ```powershell
+# 전시용 PC
+git clone -b main-preview https://github.com/yeoeun0402/design_computing_simulation.git $HOME\DCS
+# 개발용 PC
 git clone https://github.com/yeoeun0402/design_computing_simulation.git $HOME\DCS
+
 cd $HOME\DCS
 python -m pip install -r AriManagementApp\requirements.txt
 ```
