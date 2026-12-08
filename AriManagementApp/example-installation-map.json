@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "mapId": "gallery-demo",
+  "revision": 1,
+  "units": "m",
+  "axes": "unity-xz",
+  "origin": { "x": 0, "z": 0 },
+  "bounds": { "min": { "x": 0, "z": 0 }, "max": { "x": 66.5, "z": 34.1 } },
+  "walls": [
+    { "id": "north", "kind": "wall", "from": { "x": 0, "z": 34.1 }, "to": { "x": 66.5, "z": 34.1 }, "thickness": 0.25 },
+    { "id": "east", "kind": "wall", "from": { "x": 66.5, "z": 0 }, "to": { "x": 66.5, "z": 34.1 }, "thickness": 0.25 },
+    { "id": "south-a", "kind": "wall", "from": { "x": 0, "z": 0 }, "to": { "x": 27, "z": 0 }, "thickness": 0.25 },
+    { "id": "south-b", "kind": "wall", "from": { "x": 31, "z": 0 }, "to": { "x": 66.5, "z": 0 }, "thickness": 0.25 },
+    { "id": "west", "kind": "wall", "from": { "x": 0, "z": 0 }, "to": { "x": 0, "z": 34.1 }, "thickness": 0.25 },
+    { "id": "station-wall", "kind": "wall", "from": { "x": 0, "z": 9 }, "to": { "x": 12, "z": 9 }, "thickness": 0.2 },
+    { "id": "panel-a", "kind": "partition", "from": { "x": 18, "z": 22 }, "to": { "x": 31, "z": 22 }, "thickness": 0.18 },
+    { "id": "panel-b", "kind": "partition", "from": { "x": 40, "z": 12 }, "to": { "x": 55, "z": 12 }, "thickness": 0.18 }
+  ],
+  "doors": [
+    { "id": "entrance", "from": { "x": 27, "z": 0 }, "to": { "x": 31, "z": 0 } }
+  ],
+  "plinths": [
+    { "id": "plinth-a", "footprint": [{ "x": 23, "z": 12 }, { "x": 25, "z": 12 }, { "x": 25, "z": 14 }, { "x": 23, "z": 14 }] },
+    { "id": "plinth-b", "footprint": [{ "x": 48, "z": 22 }, { "x": 50, "z": 22 }, { "x": 50, "z": 24 }, { "x": 48, "z": 24 }] }
+  ],
+  "exhibitPlacements": [
+    { "exhibitId": "work-01", "position": { "x": 24, "z": 13 }, "yawDeg": 0 },
+    { "exhibitId": "work-02", "position": { "x": 21, "z": 22.25 }, "yawDeg": 0 },
+    { "exhibitId": "work-03", "position": { "x": 29, "z": 22.25 }, "yawDeg": 0 },
+    { "exhibitId": "work-04", "position": { "x": 43, "z": 12.25 }, "yawDeg": 0 },
+    { "exhibitId": "work-05", "position": { "x": 49, "z": 23 }, "yawDeg": 180 },
+    { "exhibitId": "work-06", "position": { "x": 55, "z": 12.25 }, "yawDeg": 0 },
+    { "exhibitId": "work-07", "position": { "x": 60, "z": 33 }, "yawDeg": 180 }
+  ],
+  "noGoZones": [
+    { "id": "information", "footprint": [{ "x": 45, "z": 0 }, { "x": 62, "z": 0 }, { "x": 62, "z": 7 }, { "x": 45, "z": 7 }] }
+  ],
+  "docks": [
+    { "id": "dock-01", "position": { "x": 3, "z": 3 }, "yawDeg": 90 },
+    { "id": "dock-02", "position": { "x": 3, "z": 6 }, "yawDeg": 90 }
+  ],
+  "gatheringPoints": [{ "id": "tour-start", "position": { "x": 29, "z": 6 } }]
+}
